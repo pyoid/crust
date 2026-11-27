@@ -3201,11 +3201,10 @@ impl HubView {
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
                 let buttons = self.render_update_buttons(cx);
-                // Quiet when all is well; pi's version is in the Settings row's tooltip.
-                let _ = (installation, untested);
-                footer.when(!buttons.is_empty(), |footer| {
-                    footer.child(h_flex().gap(px(6.)).child(div().flex_1()).children(buttons))
-                })
+                // Quiet when all is well: updates live in the title bar, pi's
+                // version in the Settings row's tooltip.
+                let _ = (installation, untested, buttons);
+                footer
             }
             InstallationState::Failed(error) => {
                 let (color, label) = match error {
@@ -4329,16 +4328,100 @@ impl HubView {
         let colors = cx.theme().colors.clone();
         v_flex()
             .id("update-popover")
-            .w(px(320.))
-            .p(px(12.))
-            .gap(px(10.))
+            .w(px(440.))
+            .p(px(24.))
+            .gap(px(16.))
             .rounded(px(8.))
             .border_1()
-            .border_color(colors.border)
+            .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
             .shadow_lg()
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_update_popover(cx)))
+    }
+
+    /// The title-bar Update pill: outlined in the accent, never a filled
+    /// primary. While pi updates it shows progress instead.
+    fn render_update_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(label) = &self.pi_updating {
+            return Some(
+                h_flex()
+                    .gap(px(6.))
+                    .child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
+                    .child(LoadingLabel::new(label.clone()).size(LabelSize::Small))
+                    .into_any_element(),
+            );
+        }
+        let pi = self.pi_updates.pi;
+        let packages = self.pi_updates.packages.len();
+        if pi.is_none() && packages == 0 {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let tooltip = match (pi, packages) {
+            (Some(version), 0) => format!("pi {version} is available"),
+            (Some(version), count) => format!("pi {version} and {count} extension updates are available"),
+            (None, 1) => "1 extension update is available".to_string(),
+            (None, count) => format!("{count} extension updates are available"),
+        };
+        let popover = if pi.is_some() { UpdatePopover::Pi } else { UpdatePopover::Extensions };
+        Some(
+            h_flex()
+                .id("update-pill")
+                .group("update-pill")
+                .h(px(32.))
+                .px(px(12.))
+                .gap(px(6.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(colors.text_accent)
+                .text_color(colors.text_accent)
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.text_accent).text_color(colors.editor_background))
+                .tooltip(Tooltip::text(tooltip))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.update_popover = Some(popover);
+                    cx.notify();
+                }))
+                .child(
+                    gpui::svg()
+                        .path(IconName::ArrowUp.path())
+                        .size(px(14.))
+                        .text_color(colors.text_accent)
+                        .group_hover("update-pill", |style| style.text_color(colors.editor_background)),
+                )
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Update"))
+                .into_any_element(),
+        )
+    }
+
+    /// The update dialog, centred over a dimmed window.
+    fn render_update_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let popover = self.update_popover?;
+        let content = match popover {
+            UpdatePopover::Pi => self.render_pi_update_popover(cx),
+            UpdatePopover::Extensions => self.render_extension_popover(cx),
+        };
+        let viewport = window.viewport_size();
+        Some(
+            deferred(
+                anchored().position(point(px(0.), px(0.))).child(
+                    div()
+                        .id("update-backdrop")
+                        .w(viewport.width)
+                        .h(viewport.height)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::black().opacity(0.4))
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_update_popover(cx)))
+                        .child(content),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
     }
 
     fn render_pi_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4357,7 +4440,7 @@ impl HubView {
             ),
             pi_updates::PiCompatibility::Untested => (
                 format!(
-                    "Not tested with this app yet (tested up to {}.{}.x). It should work; if something breaks, check for app updates.",
+                    "Not tested with this app yet (tested up to {}.{}.x). It should work. If something breaks, check for app updates.",
                     pi::TESTED_PI.major,
                     pi::TESTED_PI.minor
                 ),
@@ -4374,22 +4457,69 @@ impl HubView {
                 false,
             ),
         };
+        let colors = cx.theme().colors.clone();
+        let version = |text: String, strong: bool| {
+            div()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(4.))
+                .bg(colors.element_hover)
+                .font_family("Geist Mono")
+                .text_size(px(14.))
+                .when(strong, |this| this.font_weight(FontWeight::SEMIBOLD))
+                .child(text)
+        };
+        let icon = match color {
+            Color::Success => IconName::Check,
+            _ => IconName::Warning,
+        };
         self.update_popover_frame(cx)
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
-                Label::new("pi update")
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
+                v_flex()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Update pi"),
+                    )
+                    .child(
+                        Label::new("Runs pi update. Open sessions keep their current pi until you reopen them.")
+                            .color(Color::Muted),
+                    ),
             )
-            .child(Label::new(format!("{current} → {latest}")).weight(FontWeight::MEDIUM))
-            .child(Label::new(note).size(LabelSize::Small).color(color))
             .child(
                 h_flex()
                     .gap(px(8.))
+                    .child(version(current, false))
+                    .child(Icon::new(IconName::ChevronRight).size(IconSize::Small).color(Color::Muted))
+                    .child(version(latest.to_string(), true)),
+            )
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(Icon::new(icon).size(IconSize::Small).color(color))
+                    .child(div().flex_1().min_w(px(0.)).child(Label::new(note).color(color))),
+            )
+            .child(
+                h_flex()
+                    .pt(px(8.))
+                    .gap(px(8.))
+                    .justify_end()
                     .child(
-                        Button::new("run-pi-update", "Update pi")
+                        Button::new("pi-update-later", "Not now")
+                            .style(ButtonStyle::Outlined)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_update_popover(cx))),
+                    )
+                    .child(
+                        Button::new("run-pi-update", "Update now")
                             .style(ButtonStyle::Tinted(TintColor::Accent))
                             .disabled(!allowed)
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_update_popover(cx);
                                 this.run_pi_update(
                                     format!("Updating pi to {latest}"),
                                     Vec::new(),
@@ -4447,9 +4577,11 @@ impl HubView {
         let count = packages.len();
         self.update_popover_frame(cx)
             .child(
-                Label::new("Extension updates")
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
+                div()
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Extension updates"),
             )
             .children(rows)
             .when(count > 1, |this| {
@@ -4617,7 +4749,11 @@ impl HubView {
         // Search centred on the window, 360x32, with its shortcut as a chip.
         // Shown only where it clears the title bar's controls: an open chat adds
         // status and actions on the right, so then it needs a wide window.
-        let room = if self.active_chat.is_some() { px(1560.) } else { px(1000.) };
+        let mut room = if self.active_chat.is_some() { px(1560.) } else { px(1000.) };
+        // The Update pill (or its progress) takes trailing space too.
+        if self.pi_updating.is_some() || self.pi_updates.pi.is_some() || !self.pi_updates.packages.is_empty() {
+            room += px(500.);
+        }
         let search = (window.viewport_size().width > room).then(|| {
             div()
                 .absolute()
@@ -4719,6 +4855,7 @@ impl HubView {
                     .child(div().flex_1().min_w(px(0.)).flex().child(breadcrumb))
                     .children(plugin_statuses)
                     .children(status)
+                    .children(self.render_update_pill(cx))
                     .children(self.render_update_chip(cx))
                     .child(self.render_usage_chip(cx))
                     .when(
@@ -5039,6 +5176,7 @@ impl Render for HubView {
                     .children(self.render_dock(DockSide::Right, corners, cx)),
             ))
             .children(self.render_home_menu(cx))
+            .children(self.render_update_dialog(window, cx))
             .children(
                 self.session_menu
                     .as_ref()
