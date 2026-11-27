@@ -285,9 +285,25 @@ fn xdg_directory(variable: &str, fallback: &str) -> Option<PathBuf> {
         .or_else(|| Some(home_directory()?.join(fallback)))
 }
 
+/// Windows canonical paths come back verbatim (`\\?\C:\...`), but pi and
+/// its session folders use the plain form; turn them back.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
 pub(crate) fn same_directory(cwd: &str, workspace: &Path) -> bool {
     let cwd = Path::new(cwd);
-    cwd == workspace || cwd.canonicalize().is_ok_and(|cwd| cwd == workspace)
+    cwd == workspace || cwd.canonicalize().map(plain_path).is_ok_and(|cwd| cwd == workspace)
 }
 
 pub(crate) fn trim_line(line: &[u8]) -> &[u8] {
@@ -309,6 +325,14 @@ mod tests {
     use super::*;
     use std::io::Write as _;
 
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_paths_become_plain() {
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\a\b")), PathBuf::from(r"C:\a\b"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\srv\x")), PathBuf::from(r"\\srv\x"));
+        assert_eq!(plain_path(PathBuf::from(r"C:\a")), PathBuf::from(r"C:\a"));
+    }
+
     #[test]
     fn workspace_encoding_matches_pi() {
         assert_eq!(
@@ -321,7 +345,7 @@ mod tests {
     fn title_prefers_latest_session_name() {
         let directory = std::env::temp_dir().join(format!("pi-gpui-test-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("temp dir");
-        let workspace = directory.canonicalize().expect("canonical");
+        let workspace = directory.canonicalize().map(plain_path).expect("canonical");
         let session = workspace.join("session.jsonl");
         let mut file = File::create(&session).expect("session file");
         writeln!(

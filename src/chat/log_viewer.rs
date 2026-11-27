@@ -304,7 +304,7 @@ impl ChatView {
                                 .py(px(8.))
                                 .border_b_1()
                                 .border_color(colors.border_variant)
-                                .bg(colors.panel_background)
+                                .bg(colors.elevated_surface_background)
                                 .child(match status {
                                     ToolStatus::Running => Spinner::new()
                                         .size(IconSize::XSmall)

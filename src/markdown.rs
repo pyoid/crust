@@ -597,7 +597,7 @@ impl Renderer<'_> {
         }
         let border = colors.border;
         let header_background = colors.title_bar_background;
-        let stripe = colors.panel_background;
+        let stripe = colors.elevated_surface_background;
 
         let table = v_flex()
             .flex_none()

@@ -671,7 +671,7 @@ impl ChatView {
             } else {
                 colors.border_variant
             })
-            .bg(colors.panel_background)
+            .bg(colors.elevated_surface_background)
             .child(
                 h_flex()
                     .gap(px(6.))

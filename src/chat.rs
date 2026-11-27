@@ -2524,12 +2524,12 @@ impl ChatView {
                 })
                 .child(
                     div()
-                        .px(px(12.))
-                        .py(px(8.))
+                        .px(px(16.))
+                        .py(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.panel_background)
+                        .border_color(colors.border_variant)
+                        .bg(colors.elevated_surface_background)
                         .child(SelectableText::new(
                             key("user"),
                             attachments::display_text(text),
@@ -2660,7 +2660,7 @@ impl ChatView {
                             .h(px(28.))
                             .pl(px(8.))
                             .pr(px(4.))
-                            .bg(colors.panel_background)
+                            .bg(colors.elevated_surface_background)
                             .child(status_icon)
                             .child(
                                 Icon::new(tool_icon(name))

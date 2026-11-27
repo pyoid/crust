@@ -300,6 +300,8 @@ struct WorkspaceEntry {
 
 impl WorkspaceEntry {
     fn new(path: PathBuf, expanded: bool) -> Self {
+        // Saved before verbatim paths were made plain.
+        let path = crate::sessions::plain_path(path);
         let name = if home::is_chats_directory(&path) {
             "Chats".to_string()
         } else {
@@ -839,7 +841,7 @@ impl HubView {
         let request = crate::open_url::parse(url);
         let Some(workspace) = request
             .as_ref()
-            .and_then(|request| PathBuf::from(&request.workspace).canonicalize().ok())
+            .and_then(|request| PathBuf::from(&request.workspace).canonicalize().map(crate::sessions::plain_path).ok())
             .filter(|path| path.is_dir())
         else {
             self.notice = Some((
@@ -867,7 +869,7 @@ impl HubView {
     }
 
     fn add_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = path.canonicalize().unwrap_or(path);
+        let path = path.canonicalize().map(crate::sessions::plain_path).unwrap_or(path);
         if let Some(entry) = self.entry_mut(&path) {
             entry.expanded = true;
         } else {
@@ -907,7 +909,7 @@ impl HubView {
                             // The home composer starts its next chat in the folder just opened.
                             if this.active_chat.is_none() {
                                 this.home.workspace =
-                                    Some(path.canonicalize().unwrap_or_else(|_| path.clone()));
+                                    Some(path.canonicalize().map(crate::sessions::plain_path).unwrap_or_else(|_| path.clone()));
                             }
                             this.add_workspace(path, cx);
                         }
@@ -1559,7 +1561,7 @@ impl HubView {
         let Some(workspace) = params["workspace"]
             .as_str()
             .map(PathBuf::from)
-            .and_then(|path| path.canonicalize().ok())
+            .and_then(|path| path.canonicalize().map(crate::sessions::plain_path).ok())
             .filter(|path| path.is_dir())
         else {
             reply.finish(
@@ -4443,10 +4445,18 @@ impl HubView {
             Some(chat) => {
                 let chat = chat.read(cx);
                 let workspace = chat.workspace();
-                let workspace_name = workspace
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| workspace.display().to_string());
+                // The same name the sidebar shows ("Chats" for chats without a folder).
+                let workspace_name = self
+                    .workspaces
+                    .iter()
+                    .find(|entry| entry.path == workspace)
+                    .map(|entry| entry.name.to_string())
+                    .unwrap_or_else(|| {
+                        workspace
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| workspace.display().to_string())
+                    });
                 let breadcrumb = h_flex()
                     .id("title-breadcrumb")
                     .gap(px(6.))

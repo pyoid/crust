@@ -16,7 +16,7 @@ pub(super) fn is_chats_directory(path: &Path) -> bool {
     let Some(chats) = chats_directory() else {
         return false;
     };
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| path.canonicalize().map(crate::sessions::plain_path).unwrap_or_else(|_| path.to_path_buf());
     canonical(path) == canonical(&chats)
 }
 
@@ -111,7 +111,7 @@ impl HubView {
             },
         };
         // add_workspace keys entries by the canonical path; look the chat up the same way.
-        let workspace = workspace.canonicalize().unwrap_or(workspace);
+        let workspace = workspace.canonicalize().map(crate::sessions::plain_path).unwrap_or(workspace);
         self.add_workspace(workspace.clone(), cx);
         self.save(cx);
         let model = self
