@@ -294,7 +294,7 @@ impl Render for Tooltip {
                 .gap(px(8.))
                 .px(px(8.))
                 .py(px(4.))
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .border_1()
                 .border_color(colors.border_variant)
                 .bg(colors.elevated_surface_background)

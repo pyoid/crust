@@ -300,7 +300,7 @@ impl HubView {
             .pl(px(10.))
             .pr(px(4.))
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(px(4.))
             .border_1()
             .border_color(colors.border)
             .bg(colors.editor_background)
@@ -424,7 +424,7 @@ impl HubView {
                     .mt(px(if session_index == 0 { 4. } else { 14. }))
                     .px(px(10.))
                     .py(px(4.))
-                    .rounded(px(5.))
+                    .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.ghost_element_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -479,7 +479,7 @@ impl HubView {
                         .ml(px(22.))
                         .px(px(10.))
                         .py(px(4.))
-                        .rounded(px(5.))
+                        .rounded(px(4.))
                         .cursor_pointer()
                         .when(selected, |this| this.bg(colors.element_selected))
                         .when(!selected, |this| {
@@ -538,8 +538,8 @@ impl HubView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
+                    .text_size(px(28.))
+                    .line_height(px(36.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Search sessions"),
             )

@@ -759,7 +759,7 @@ impl ChatView {
                         .gap(px(5.))
                         .h(px(22.))
                         .px(px(7.))
-                        .rounded(px(5.))
+                        .rounded(px(4.))
                         .border_1()
                         .border_color(colors.border_variant)
                         .when(openable, |this| {
@@ -2443,7 +2443,7 @@ impl ChatView {
                 .mt(px(12.))
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .border_1()
                 .border_color(colors.error.opacity(0.4))
                 .bg(colors.error_background)
@@ -2582,7 +2582,7 @@ impl ChatView {
                                 .gap(px(6.))
                                 .px(px(10.))
                                 .py(px(6.))
-                                .rounded(px(6.))
+                                .rounded(px(4.))
                                 .bg(colors.error_background)
                                 .child(
                                     div().pt(px(2.)).child(
@@ -2650,7 +2650,7 @@ impl ChatView {
                         .into_any_element(),
                 };
                 v_flex()
-                    .rounded(px(6.))
+                    .rounded(px(4.))
                     .border_1()
                     .border_color(colors.border_variant)
                     .overflow_hidden()
@@ -2895,7 +2895,7 @@ impl ChatView {
                                 .top(px(-9.))
                                 .right(px(8.))
                                 .px(px(6.))
-                                .rounded(px(5.))
+                                .rounded(px(4.))
                                 .border_1()
                                 .border_color(colors.border_variant)
                                 .bg(colors.editor_background)
@@ -3181,7 +3181,7 @@ impl ChatView {
             .h(px(22.))
             .px(px(6.))
             .min_w(px(0.))
-            .rounded(px(5.))
+            .rounded(px(4.))
             .cursor_pointer()
             .when(open, |this| this.bg(colors.ghost_element_selected))
             .hover(|style| style.bg(colors.ghost_element_hover))
@@ -3868,7 +3868,7 @@ fn thumbnails(row: usize, images: &[Picture], colors: &crate::ui::ThemeColors) -
             };
             div()
                 .id(ElementId::Name(format!("thumb-{row}-{position}").into()))
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .border_1()
                 .border_color(colors.border_variant)
                 .overflow_hidden()

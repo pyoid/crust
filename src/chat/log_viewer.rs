@@ -289,7 +289,7 @@ impl ChatView {
                         .w(px(980.))
                         .max_w(relative(0.94))
                         .h(relative(0.86))
-                        .rounded(px(10.))
+                        .rounded(px(8.))
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.editor_background)

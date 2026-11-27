@@ -491,7 +491,7 @@ impl FilesPanel {
                 .h(px(28.))
                 .px(px(8.))
                 .gap(px(8.))
-                .rounded(px(5.))
+                .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.element_hover))
                 .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Default))

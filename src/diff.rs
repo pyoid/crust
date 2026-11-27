@@ -238,7 +238,7 @@ impl DiffPanel {
             .h(px(28.))
             .px(px(8.))
             .gap(px(6.))
-            .rounded(px(5.))
+            .rounded(px(4.))
             .cursor_pointer()
             .hover(|style| style.bg(colors.element_hover))
             .tooltip(Tooltip::text(tooltip))
