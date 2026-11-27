@@ -4614,11 +4614,50 @@ impl HubView {
             .collect();
 
         let corners = crate::window_frame::content_corners(window);
+        // Search centred on the window, 360x32, with its shortcut as a chip.
+        // Shown only where it clears the title bar's controls: an open chat adds
+        // status and actions on the right, so then it needs a wide window.
+        let room = if self.active_chat.is_some() { px(1560.) } else { px(1000.) };
+        let search = (window.viewport_size().width > room).then(|| {
+            div()
+                .absolute()
+                .top(px((TITLE_BAR_HEIGHT - 32.) / 2.))
+                .left(gpui::relative(0.5))
+                .ml(px(-180.))
+                .child(
+                    h_flex()
+                        .id("title-search")
+                        .w(px(360.))
+                        .h(px(32.))
+                        .px(px(12.))
+                        .gap(px(8.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(colors.border_variant)
+                        .bg(colors.elevated_surface_background)
+                        .cursor_pointer()
+                        .hover(|style| style.border_color(colors.border))
+                        // Not a drag handle: pressing here never moves the window.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_session_search(&SearchSessions, window, cx)
+                        }))
+                        .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Label::new("Search sessions").color(Color::Muted)),
+                        )
+                        .child(KeyHint::new("⌘K")),
+                )
+        });
         h_flex()
             .id("title-bar")
+            .relative()
             .flex_none()
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
+            .children(search)
             .rounded_tl(corners.top_left)
             .rounded_tr(corners.top_right)
             .bg(if is_active {
