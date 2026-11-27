@@ -22,15 +22,16 @@ Or build it yourself with Rust and the MSVC build tools: `cargo build --release`
 
 ### What Windowpane adds
 
-- A DeepSeek Harness-style shell: brand and **New Session** at the top of the sidebar, workspaces with their sessions, Settings at the bottom, and a centred composer with folder and model pickers.
+- A Windows 11 shell: a flush 48px title bar and sidebar on one base layer, and one content surface beside them. **New session**, your workspaces with their sessions, and Settings at the bottom of the sidebar. The home screen is a composer with folder, model and thinking pickers.
+- Built to the Windows and WCAG rules: every text and status colour reaches 4.5:1 and every control boundary 3:1, 4px controls and 8px cards, 32px controls and 40px rows, one accent action per screen, sentence-case labels, and shortcuts in tooltips (Ctrl+K search, Ctrl+N new session, Ctrl+, settings).
 - Chats without a project: pick "No folder, just chat" and pi runs in the app's own `chats` folder.
-- First-run onboarding: theme (device default, light, dark), connect an account, make a first change. Every step can be skipped; **⋯ → Welcome Tour** runs it again.
-- Windowpane Light and Dark themes, a theme gallery in Settings, and a `windowpane_theme` tool so pi can add themes from any chat. They appear in the gallery without a restart.
-- A real Windows app: its own icon, and no console windows for the app or anything it starts.
+- Two-step onboarding: theme (device default, light, dark), then connect an account. Skippable; **⋯ → Welcome tour** runs it again.
+- Windowpane Light and Dark, plus Catppuccin (Latte, Frappé, Macchiato, Mocha), Nord, Gruvbox, Tokyo Night, Rosé Pine, Solarized and Dracula, adjusted where needed so text and status colours pass 4.5:1. Settings shows them all as previews, and pi's `windowpane_theme` tool adds new ones from any chat, live.
+- A real Windows app: its own icon, no console windows for the app or anything it starts, and session lists that work with Windows paths.
 
 ### Providers and usage (Windowpane only)
 
-Open **⋯ → Providers and Usage**, or click the chip at the bottom of the sidebar.
+Open **⋯ → Providers and usage**, or click **Providers** in the title bar.
 
 - Sign in with ChatGPT Plus/Pro, GitHub Copilot, Kimi, xAI, Meta, OpenRouter and other subscriptions through pi's own login. The app drives pi's `/login` flows, so pi in the terminal sees the same sign-in.
 - Add or replace an API key for any of pi's 40+ providers.
