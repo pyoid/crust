@@ -41,7 +41,13 @@ const HELP_LINKS: [(&str, &str); 4] = [
 ];
 
 /// pi's thinking levels; `xhigh` and `max` only exist on some models.
-const THINKING_LEVELS: [&str; 5] = ["off", "minimal", "low", "medium", "high"];
+const THINKING_LEVELS: [(&str, &str); 5] = [
+    ("off", "Off"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum OnboardingStep {
@@ -339,10 +345,16 @@ impl HubView {
                 .read(cx)
                 .models()
                 .iter()
-                .any(|(p, i, _, reasoning)| p == provider && i == id && *reasoning),
+                .any(|model| model.provider == *provider && model.id == *id && model.reasoning),
         };
         let thinking_label: SharedString = match &self.home.thinking {
-            Some(level) => format!("{}{} thinking", level[..1].to_uppercase(), &level[1..]).into(),
+            Some(level) => {
+                let label = THINKING_LEVELS
+                    .iter()
+                    .find(|(value, _)| value == level)
+                    .map_or(level.as_str(), |(_, label)| label);
+                format!("{label} thinking").into()
+            }
             None => "Thinking".into(),
         };
 
@@ -676,8 +688,8 @@ impl HubView {
                         .bg(colors.element_background)
                         .key_context("HomeModelSearch")
                         .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
-                            if let Some((provider, id, name, _)) = this.filtered_models(cx).into_iter().next() {
-                                this.home.model = Some((provider, id, name));
+                            if let Some(model) = this.filtered_models(cx).into_iter().next() {
+                                this.home.model = Some((model.provider, model.id, model.name));
                                 this.home.menu = None;
                                 cx.notify();
                             }
@@ -700,14 +712,15 @@ impl HubView {
                 );
                 let providers = self.providers.read(cx);
                 let mut last_provider = String::new();
-                for (provider, id, name, _) in self.filtered_models(cx) {
+                for model in self.filtered_models(cx) {
+                    let crate::providers::PickerModel { provider, id, name, context, .. } = model;
                     if provider != last_provider {
                         last_provider = provider.clone();
                         list = list.child(
-                            div().px(px(10.)).pt(px(8.)).pb(px(2.)).child(
+                            div().px(px(12.)).pt(px(8.)).pb(px(2.)).child(
                                 Label::new(providers.provider_name_for(&provider))
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Placeholder),
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
                             ),
                         );
                     }
@@ -717,8 +730,15 @@ impl HubView {
                         .as_ref()
                         .is_some_and(|(p, i, _)| *p == provider && *i == id);
                     let choice = (provider.clone(), id.clone(), name.clone());
+                    // Name on the left, context size in its own column on the right.
                     list = list.child(
                         item(format!("home-model-{provider}/{id}").into(), None, name.into(), selected)
+                            .child(div().flex_1())
+                            .children(context.map(|tokens| {
+                                Label::new(crate::providers::format_context(tokens))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.home.model = Some(choice.clone());
                                 this.home.menu = None;
@@ -757,7 +777,7 @@ impl HubView {
                 let default = std::iter::once((None, "Model default".to_string()));
                 let levels = THINKING_LEVELS
                     .into_iter()
-                    .map(|level| (Some(level.to_string()), level[..1].to_uppercase() + &level[1..]));
+                    .map(|(value, label)| (Some(value.to_string()), label.to_string()));
                 for (level, label) in default.chain(levels) {
                     let selected = self.home.thinking == level;
                     list = list.child(
@@ -779,17 +799,17 @@ impl HubView {
     }
 
     /// Models matching the picker's search, in pi's order.
-    fn filtered_models(&self, cx: &App) -> Vec<(String, String, String, bool)> {
+    fn filtered_models(&self, cx: &App) -> Vec<crate::providers::PickerModel> {
         let query = self.home.model_search.read(cx).text().trim().to_lowercase();
         let providers = self.providers.read(cx);
         providers
             .models()
             .iter()
-            .filter(|(provider, id, name, _)| {
+            .filter(|model| {
                 query.is_empty()
-                    || name.to_lowercase().contains(&query)
-                    || id.to_lowercase().contains(&query)
-                    || providers.provider_name_for(provider).to_lowercase().contains(&query)
+                    || model.name.to_lowercase().contains(&query)
+                    || model.id.to_lowercase().contains(&query)
+                    || providers.provider_name_for(&model.provider).to_lowercase().contains(&query)
             })
             .cloned()
             .collect()

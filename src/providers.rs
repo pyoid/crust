@@ -113,8 +113,8 @@ pub struct ProvidersView {
     animation: AnimationTicker,
     _claude_task: Task<()>,
     show_more: bool,
-    /// Models pi can use right now, extensions' included: (provider, id, name, reasoning).
-    models: Vec<(String, String, String, bool)>,
+    /// Models pi can use right now, extensions' included.
+    models: Vec<PickerModel>,
     _models_task: Task<()>,
     /// Shown inside onboarding: no page header, usage or endpoint form.
     embedded: bool,
@@ -251,7 +251,7 @@ impl ProvidersView {
         });
     }
 
-    pub fn models(&self) -> &[(String, String, String, bool)] {
+    pub fn models(&self) -> &[PickerModel] {
         &self.models
     }
 
@@ -278,16 +278,7 @@ impl ProvidersView {
             while let Some(message) = receiver.next().await {
                 match message {
                     JsonlMessage::Record(record) if record["command"] == "get_available_models" => {
-                        let models = record["data"]["models"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .map(|model| {
-                                let text = |key: &str| model[key].as_str().unwrap_or_default().to_string();
-                                let name = Some(text("name")).filter(|name| !name.is_empty()).unwrap_or_else(|| text("id"));
-                                (text("provider"), text("id"), name, model["reasoning"].as_bool().unwrap_or(false))
-                            })
-                            .collect();
+                        let models = picker_models(record["data"]["models"].as_array().map(Vec::as_slice).unwrap_or_default());
                         this.update(cx, |this, cx| {
                             this.models = models;
                             cx.emit(ProvidersEvent::ModelsChanged);
@@ -1868,6 +1859,71 @@ fn avatar(id: &str, name: &str, cx: &App) -> AnyElement {
     }
 }
 
+/// A model as the picker shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerModel {
+    pub provider: String,
+    pub id: String,
+    /// The name without the context size, which shows in its own column.
+    pub name: String,
+    pub reasoning: bool,
+    /// Context window in tokens, when pi knows it.
+    pub context: Option<u64>,
+}
+
+/// pi's model list made fit for a picker: context sizes moved out of names
+/// ("Claude Opus 5 1M" -> "Claude Opus 5" + 1M), "(latest)" aliases dropped
+/// (they point at older models), and one entry per provider and name.
+pub fn picker_models(models: &[Value]) -> Vec<PickerModel> {
+    let mut seen = std::collections::HashSet::new();
+    models
+        .iter()
+        .filter_map(|model| {
+            let text = |key: &str| model[key].as_str().unwrap_or_default().to_string();
+            let raw = Some(text("name")).filter(|name| !name.is_empty()).unwrap_or_else(|| text("id"));
+            if raw.to_lowercase().contains("(latest)") || text("id").ends_with("-latest") {
+                return None;
+            }
+            let name = strip_context(&raw);
+            let provider = text("provider");
+            seen.insert((provider.clone(), name.to_lowercase())).then(|| PickerModel {
+                provider,
+                id: text("id"),
+                name,
+                reasoning: model["reasoning"].as_bool().unwrap_or(false),
+                context: model["contextWindow"].as_u64(),
+            })
+        })
+        .collect()
+}
+
+/// "Claude Opus 5 1M" -> "Claude Opus 5"; "GPT-6 (200K)" -> "GPT-6".
+fn strip_context(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let is_size = |word: &str| {
+        let word = word.trim_matches(|c| c == '(' || c == ')');
+        let upper = word.to_uppercase();
+        (upper.ends_with('K') || upper.ends_with('M'))
+            && upper.len() > 1
+            && upper[..upper.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() && is_size(last) => rest.join(" "),
+        _ => name.to_string(),
+    }
+}
+
+/// 1_000_000 -> "1M", 200_000 -> "200K".
+pub fn format_context(tokens: u64) -> String {
+    if tokens >= 1_000_000 && tokens % 1_000_000 == 0 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.)
+    } else {
+        format!("{}K", tokens / 1000)
+    }
+}
+
 /// pi provider ids (and regional variants like `minimax-cn`) to their logos.
 fn provider_logo(id: &str) -> Option<IconName> {
     let logos: [(&str, IconName); 32] = [
@@ -2262,6 +2318,21 @@ mod tests {
     fn terminal_colors_are_stripped() {
         assert_eq!(strip_ansi("\u{1b}[1mOpen\u{1b}[0m https://claude.ai/x"), "Open https://claude.ai/x");
         assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn picker_models_split_context_and_drop_aliases() {
+        let models = picker_models(&[
+            json!({ "provider": "a", "id": "opus-5", "name": "Claude Opus 5 1M", "contextWindow": 1_000_000, "reasoning": true }),
+            json!({ "provider": "a", "id": "opus-5-200k", "name": "Claude Opus 5", "contextWindow": 200_000 }),
+            json!({ "provider": "a", "id": "opus-4-5", "name": "Claude Opus 4.5 (latest)" }),
+            json!({ "provider": "a", "id": "gpt", "name": "GPT-6 (200K)" }),
+        ]);
+        let names: Vec<&str> = models.iter().map(|model| model.name.as_str()).collect();
+        assert_eq!(names, ["Claude Opus 5", "GPT-6"]);
+        assert_eq!(models[0].context, Some(1_000_000));
+        assert_eq!(format_context(1_000_000), "1M");
+        assert_eq!(format_context(200_000), "200K");
     }
 
     #[test]
