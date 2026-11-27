@@ -249,11 +249,60 @@ impl UserTheme {
         if let Some(style) = self.style() {
             apply_style(&mut colors, style);
         }
+        meet_text_contrast(&mut colors);
         Theme {
             name: self.name.clone(),
             colors,
         }
     }
+}
+
+/// WCAG 2 contrast ratio between two colours.
+pub(crate) fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let luminance = |color: Hsla| {
+        let rgba = Rgba::from(color);
+        let channel = |c: f32| {
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(rgba.r) + 0.7152 * channel(rgba.g) + 0.0722 * channel(rgba.b)
+    };
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// Text and status colours must read at 4.5:1 on every surface they sit on
+/// (content, raised, sidebar). Derived colours that fall short move in
+/// lightness, away from the surfaces, until they pass; hue stays.
+fn meet_text_contrast(colors: &mut ThemeColors) {
+    let surfaces = [
+        colors.editor_background,
+        colors.elevated_surface_background,
+        colors.panel_background,
+    ];
+    let dark = colors.editor_background.l < 0.5;
+    let fix = |mut color: Hsla| {
+        for _ in 0..100 {
+            if surfaces.iter().all(|surface| contrast_ratio(color, *surface) >= 4.5) {
+                break;
+            }
+            color.l = if dark { (color.l + 0.01).min(1.) } else { (color.l - 0.01).max(0.) };
+        }
+        color
+    };
+    colors.text = fix(colors.text);
+    colors.text_muted = fix(colors.text_muted);
+    colors.text_placeholder = fix(colors.text_placeholder);
+    colors.text_accent = fix(colors.text_accent);
+    colors.icon_muted = fix(colors.icon_muted);
+    colors.icon_accent = fix(colors.icon_accent);
+    colors.error = fix(colors.error);
+    colors.warning = fix(colors.warning);
+    colors.success = fix(colors.success);
+    colors.info = fix(colors.info);
 }
 
 /// Zed style keys over the derived colors.
@@ -359,6 +408,41 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join(name), text).unwrap();
         directory
+    }
+
+    #[test]
+    fn built_in_themes_meet_text_contrast() {
+        let mut failures = Vec::new();
+        let mut check = |name: &str, colors: &ThemeColors| {
+            for (fg_name, fg) in [
+                ("text", colors.text),
+                ("text_muted", colors.text_muted),
+                ("text_placeholder", colors.text_placeholder),
+                ("text_accent", colors.text_accent),
+                ("error", colors.error),
+                ("warning", colors.warning),
+                ("success", colors.success),
+            ] {
+                for (bg_name, bg) in [
+                    ("editor", colors.editor_background),
+                    ("raised", colors.elevated_surface_background),
+                    ("panel", colors.panel_background),
+                ] {
+                    let ratio = contrast_ratio(fg, bg);
+                    if ratio < 4.5 {
+                        failures.push(format!("{name}: {fg_name} on {bg_name} {ratio:.2}"));
+                    }
+                }
+            }
+        };
+        for dark in [false, true] {
+            check(if dark { "Windowpane Dark" } else { "Windowpane Light" }, &Theme::windowpane(dark).colors);
+        }
+        for theme in bundled() {
+            check(&theme.name.clone(), &theme.theme().colors);
+        }
+        assert!(failures.is_empty(), "{}", failures.join("
+"));
     }
 
     #[test]
