@@ -128,6 +128,8 @@ pub fn bind_keys(cx: &mut App) {
             SearchSessions,
             Some(KEY_CONTEXT),
         ),
+        // Ctrl+K: the quick switcher convention (Slack, GitHub, Chrome).
+        KeyBinding::new(&crate::keys::binding("cmd-k"), SearchSessions, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("alt-cmd-c"),
@@ -2106,7 +2108,7 @@ impl HubView {
                 .gap(px(2.))
                 .child(
                     IconButton::new("search-sessions", IconName::Search)
-                        .tooltip(Tooltip::with_keys("Search sessions", "⌘⇧F"))
+                        .tooltip(Tooltip::with_keys("Search sessions", "⌘K"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_session_search(&SearchSessions, window, cx)
                         })),

@@ -213,7 +213,7 @@ impl HubView {
                     )
                     .child(
                         IconButton::new("sidebar-search", IconName::Search)
-                            .tooltip(Tooltip::with_keys("Search sessions", "⌘⇧F"))
+                            .tooltip(Tooltip::with_keys("Search sessions", "⌘K"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_session_search(&SearchSessions, window, cx)
                             })),
