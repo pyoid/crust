@@ -226,11 +226,59 @@ async function addEndpoint({ provider, name, baseUrl, key }) {
 	return { models: ids.length, path };
 }
 
+// ---- Claude Code -----------------------------------------------------------
+// Claude Pro/Max goes through Anthropic's own Claude Code (pi-claude-bridge
+// runs it via the official Agent SDK). The app never handles those
+// credentials: it only checks that Claude Code has a login file.
+
+async function findClaude() {
+	const { existsSync, readdirSync } = await import("node:fs");
+	const names = process.platform === "win32" ? ["claude.exe", "claude.cmd"] : ["claude"];
+	for (const dir of (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
+		for (const name of names) {
+			if (dir && existsSync(join(dir, name))) return join(dir, name);
+		}
+	}
+	// The Agent SDK that pi-claude-bridge installs ships Claude Code's binary.
+	const stack = [[getAgentDir(), 0]];
+	while (stack.length) {
+		const [dir, depth] = stack.pop();
+		let entries = [];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			const path = join(dir, entry.name);
+			if (entry.isFile() && names.includes(entry.name) && path.includes("claude-agent-sdk")) return path;
+			if (entry.isDirectory() && depth < 9 && entry.name !== "sessions") stack.push([path, depth + 1]);
+		}
+	}
+	return null;
+}
+
+async function claudeCode() {
+	const { readFile } = await import("node:fs/promises");
+	const { existsSync } = await import("node:fs");
+	const { homedir } = await import("node:os");
+	let installed = false;
+	try {
+		const settings = JSON.parse(await readFile(join(getAgentDir(), "settings.json"), "utf8"));
+		installed = JSON.stringify(settings.packages ?? []).includes("pi-claude-bridge");
+	} catch {}
+	const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+	// macOS keeps the login in the Keychain, which we do not touch: unknown there.
+	const signedIn = process.platform === "darwin" ? null : existsSync(join(configDir, ".credentials.json"));
+	return { installed, cli: await findClaude(), signedIn };
+}
+
 // ---- Loop ------------------------------------------------------------------
 
 const handlers = {
 	list,
 	usage,
+	claudeCode,
 	models: async () =>
 		(await runtime.getAvailable()).map((model) => ({ provider: model.provider, id: model.id, name: model.name ?? model.id })),
 	addEndpoint,

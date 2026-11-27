@@ -36,7 +36,7 @@ Open **⋯ → Providers and Usage**, or click the chip at the bottom of the sid
 - Add or replace an API key for any of pi's 40+ providers.
 - Add any OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, vLLM, gateways). The app lists its models and writes them to pi's `models.json`.
 - Plan usage for ChatGPT/Codex, Copilot and OpenRouter, with meters, reset countdowns and a pace marker, read every few minutes without spending quota. The ChatGPT and Copilot usage endpoints are undocumented and may change.
-- Claude Pro/Max sign-in is not offered. Anthropic does not allow third-party apps to sign in with Claude.ai accounts, so use an Anthropic API key.
+- Claude Pro/Max works through Claude Code itself: **Set up** installs [pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge) (Claude Code via Anthropic's Agent SDK) into pi, and **Sign in** opens Claude Code's own `claude auth login`. Windowpane never sees your Claude credentials; it only checks that Claude Code has a login. Then pick a `claude-bridge/...` model.
 
 Everything below is the upstream README.
 

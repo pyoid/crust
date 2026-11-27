@@ -59,6 +59,7 @@ pub struct ProviderUsage {
 enum Pending {
     List,
     Models,
+    ClaudeCode,
     Usage,
     Login,
     Logout(String),
@@ -90,6 +91,11 @@ pub struct ProvidersView {
     pending: HashMap<u64, Pending>,
     providers: Vec<Provider>,
     loaded: bool,
+    /// Claude Pro/Max through Claude Code: (extension installed, claude CLI, signed in).
+    claude: Option<(bool, Option<String>, Option<bool>)>,
+    claude_busy: bool,
+    _claude_task: Task<()>,
+    show_more: bool,
     /// Models pi can use right now: (provider, id, name).
     models: Vec<(String, String, String)>,
     /// Shown inside onboarding: no page header, usage or endpoint form.
@@ -122,7 +128,7 @@ impl ProvidersView {
         };
         let endpoint_key = field("API key (optional)", cx);
         endpoint_key.update(cx, |input, cx| input.set_masked(true, cx));
-        let filter = field("Filter providers", cx);
+        let filter = field("Search every provider for an API key", cx);
         cx.observe(&filter, |_, _, cx| cx.notify()).detach();
         // A minute tick keeps countdowns fresh and re-reads usage now and then.
         let ticker = cx.spawn(async move |this, cx| {
@@ -155,6 +161,10 @@ impl ProvidersView {
             pending: HashMap::new(),
             providers: Vec::new(),
             loaded: false,
+            claude: None,
+            claude_busy: false,
+            _claude_task: Task::ready(()),
+            show_more: false,
             models: Vec::new(),
             embedded: false,
             usage: Vec::new(),
@@ -187,6 +197,7 @@ impl ProvidersView {
                         this.bridge_error = None;
                         this.request("list", json!({}), Pending::List);
                         this.request("models", json!({}), Pending::Models);
+                        this.request("claudeCode", json!({}), Pending::ClaudeCode);
                         this.request_usage(cx);
                     });
                     if started.is_err() {
@@ -272,6 +283,7 @@ impl ProvidersView {
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.request("list", json!({}), Pending::List);
         self.request("models", json!({}), Pending::Models);
+        self.request("claudeCode", json!({}), Pending::ClaudeCode);
         self.request_usage(cx);
     }
 
@@ -378,6 +390,15 @@ impl ProvidersView {
                 if let Some(list) = result.as_array() {
                     self.providers = list.iter().map(parse_provider).collect();
                     self.loaded = true;
+                }
+            }
+            Pending::ClaudeCode => {
+                if error.is_none() {
+                    self.claude = Some((
+                        result["installed"].as_bool().unwrap_or(false),
+                        result["cli"].as_str().map(str::to_string),
+                        result["signedIn"].as_bool(),
+                    ));
                 }
             }
             Pending::Models => {
@@ -567,6 +588,100 @@ impl ProvidersView {
         cx.notify();
     }
 
+    /// Installs pi-claude-bridge into pi, the way `pi install` does it.
+    fn install_claude_bridge(&mut self, cx: &mut Context<Self>) {
+        let Some(executable) = self.executable.clone() else {
+            return;
+        };
+        self.claude_busy = true;
+        cx.notify();
+        let run = cx.background_spawn(async move {
+            crate::platform::command(&executable)
+                .args(["install", "npm:pi-claude-bridge"])
+                .env("PATH", pi::path_with_executable_dir(&executable))
+                .output()
+        });
+        self._claude_task = cx.spawn(async move |this, cx| {
+            let output = run.await;
+            this.update(cx, |this, cx| {
+                this.claude_busy = false;
+                this.notice = Some(match output {
+                    Ok(output) if output.status.success() => (
+                        "Claude Code is set up. Sign in next; new sessions can then use claude-bridge models."
+                            .to_string(),
+                        Color::Success,
+                    ),
+                    Ok(output) => {
+                        let text = String::from_utf8_lossy(&output.stderr);
+                        (
+                            format!(
+                                "Could not install pi-claude-bridge. {}",
+                                text.trim().lines().last().unwrap_or("pi install failed")
+                            ),
+                            Color::Error,
+                        )
+                    }
+                    Err(error) => (format!("Could not run pi: {error}"), Color::Error),
+                });
+                this.refresh_all(cx);
+            })
+            .ok();
+        });
+    }
+
+    /// Opens Claude Code's own sign-in in a terminal window. The login and
+    /// its tokens stay with Claude Code; the app never sees them.
+    fn sign_in_claude(&mut self, cx: &mut Context<Self>) {
+        let cli = self.claude.as_ref().and_then(|(_, cli, _)| cli.clone());
+        let program = match &cli {
+            Some(cli) => format!("\"{cli}\""),
+            None => "npx -y @anthropic-ai/claude-code".to_string(),
+        };
+        let spawned = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt as _;
+                // `start` opens a new console; the outer quotes keep cmd /K from eating the inner ones.
+                std::process::Command::new("cmd")
+                    .raw_arg(format!(
+                        "/C start \"Claude Code sign-in\" cmd /K \"{program} auth login\""
+                    ))
+                    .spawn()
+            }
+            #[cfg(target_os = "macos")]
+            {
+                crate::platform::command("osascript")
+                    .args([
+                        "-e",
+                        &format!(
+                            "tell application \"Terminal\" to do script \"{} auth login\"",
+                            program.replace('"', "\\\"")
+                        ),
+                        "-e",
+                        "tell application \"Terminal\" to activate",
+                    ])
+                    .spawn()
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                crate::platform::command("x-terminal-emulator")
+                    .args(["-e", &format!("{program} auth login")])
+                    .spawn()
+            }
+        };
+        self.notice = Some(match spawned {
+            Ok(_) => (
+                "Finish signing in in the Claude Code window, then press Check again.".to_string(),
+                Color::Muted,
+            ),
+            Err(_) => (
+                format!("Open a terminal and run: {program} auth login"),
+                Color::Warning,
+            ),
+        });
+        cx.notify();
+    }
+
     fn provider_name(&self, id: &str) -> String {
         self.providers
             .iter()
@@ -705,23 +820,127 @@ impl ProvidersView {
         )
     }
 
-    fn render_subscriptions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let mut subscriptions: Vec<&Provider> = self
+    fn label(&self, text: &str, cx: &App) -> AnyElement {
+        div()
+            .pt(px(28.))
+            .pb(px(10.))
+            .px(px(4.))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().colors.text_muted)
+            .child(text.to_string())
+            .into_any_element()
+    }
+
+    fn list_card(&self, cx: &App) -> gpui::Div {
+        let colors = &cx.theme().colors;
+        v_flex()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .overflow_hidden()
+    }
+
+    /// One account: avatar, name and line under it, the action at the end.
+    fn account_row(
+        &self,
+        first: bool,
+        id: &str,
+        title: &str,
+        subtitle: SharedString,
+        action: AnyElement,
+        cx: &App,
+    ) -> gpui::Div {
+        let colors = &cx.theme().colors;
+        h_flex()
+            .h(px(64.))
+            .px(px(16.))
+            .gap(px(12.))
+            .when(!first, |row| row.border_t_1().border_color(colors.border_variant))
+            .child(avatar(id, title, cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(Label::new(title.to_string()).weight(FontWeight::MEDIUM))
+                    .child(Label::new(subtitle).size(LabelSize::Small).color(Color::Muted)),
+            )
+            .child(action)
+    }
+
+    fn render_claude_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (installed, _, signed_in) = self.claude.clone().unwrap_or((false, None, None));
+        let (subtitle, action): (&str, AnyElement) = if self.claude_busy {
+            (
+                "Setting up Claude Code for pi",
+                h_flex()
+                    .gap(px(6.))
+                    .child(Spinner::new().size(IconSize::XSmall))
+                    .child(LoadingLabel::new("Installing").size(LabelSize::Small))
+                    .into_any_element(),
+            )
+        } else if !installed {
+            (
+                "Your Pro or Max plan, through Claude Code",
+                connect_button("claude-setup", "Set up", cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.install_claude_bridge(cx)))
+                    .into_any_element(),
+            )
+        } else if signed_in == Some(true) {
+            (
+                "Connected. Pick a claude-bridge model in a new session",
+                connected(cx),
+            )
+        } else {
+            (
+                "Signs in with Claude Code's own window",
+                h_flex()
+                    .gap(px(4.))
+                    .child(
+                        Button::new("claude-check", "Check again")
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
+                    )
+                    .child(
+                        connect_button("claude-sign-in", "Sign in", cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.sign_in_claude(cx))),
+                    )
+                    .into_any_element(),
+            )
+        };
+        self.account_row(true, "claude-code", "Claude", subtitle.into(), action, cx)
+            .into_any_element()
+    }
+
+    fn render_accounts(&self, cx: &mut Context<Self>) -> AnyElement {
+        const FEATURED: [&str; 3] = ["openai-codex", "github-copilot", "openrouter"];
+        let mut oauth: Vec<&Provider> = self
             .providers
             .iter()
             .filter(|provider| provider.oauth.is_some())
             .collect();
-        subscriptions.sort_by_key(|provider| {
+        oauth.sort_by_key(|provider| {
             (
-                !provider.oauth.as_ref().is_some_and(|(_, sub)| *sub),
-                provider.stored.as_deref() != Some("oauth"),
+                FEATURED
+                    .iter()
+                    .position(|id| *id == provider.id)
+                    .unwrap_or(FEATURED.len()),
                 provider.name.clone(),
             )
         });
-        let cards = subscriptions.into_iter().map(|provider| {
-            let (title, _) = provider.oauth.clone().unwrap_or_default();
-            let (heading, plan) = split_plan(&title);
+        let (featured, more): (Vec<&Provider>, Vec<&Provider>) = oauth
+            .into_iter()
+            .partition(|provider| FEATURED.contains(&provider.id.as_str()) || provider.stored.as_deref() == Some("oauth"));
+        let shown: Vec<&Provider> = if self.show_more {
+            featured.iter().chain(more.iter()).copied().collect()
+        } else {
+            featured
+        };
+
+        let mut card = self.list_card(cx).child(self.render_claude_row(cx));
+        for provider in shown {
+            let (title, subtitle) = account_names(provider);
             let signed_in = provider.stored.as_deref() == Some("oauth");
             let active = self
                 .login
@@ -730,77 +949,74 @@ impl ProvidersView {
             let id = provider.id.clone();
             let action: AnyElement = if active.is_some() {
                 Button::new(SharedString::from(format!("cancel-{id}")), "Cancel")
-                    .style(ButtonStyle::Outlined)
+                    .style(ButtonStyle::Subtle)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_login(cx)))
                     .into_any_element()
             } else if signed_in {
                 let name = title.clone();
-                Button::new(SharedString::from(format!("logout-{id}")), "Sign out")
-                    .style(ButtonStyle::Subtle)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.request(
-                            "logout",
-                            json!({ "provider": id }),
-                            Pending::Logout(name.clone()),
-                        );
-                        cx.notify();
-                    }))
+                h_flex()
+                    .gap(px(4.))
+                    .child(connected(cx))
+                    .child(
+                        IconButton::new(SharedString::from(format!("logout-{id}")), IconName::Close)
+                            .tooltip(Tooltip::text("Sign out"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.request(
+                                    "logout",
+                                    json!({ "provider": id }),
+                                    Pending::Logout(name.clone()),
+                                );
+                                cx.notify();
+                            })),
+                    )
                     .into_any_element()
             } else {
                 let provider = provider.clone();
-                Button::new(SharedString::from(format!("login-{id}")), "Sign in")
-                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                connect_button(&format!("login-{id}"), "Connect", cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.start_login(&provider, cx)))
                     .into_any_element()
             };
-            let status = if signed_in {
-                h_flex()
-                    .gap(px(6.))
-                    .child(Indicator::dot(Color::Success))
-                    .child(Label::new("Signed in").size(LabelSize::Small).color(Color::Muted))
-            } else {
-                h_flex().child(
-                    Label::new(match &plan {
-                        Some(plan) => plan.clone(),
-                        None => format!("{} models", provider.models),
-                    })
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
-                )
-            };
-            let mut card = self
-                .card(cx)
-                .flex_basis(relative(0.31))
-                .min_w(px(240.))
-                .when(active.is_some(), |card| card.w_full().border_color(colors.border_focused))
-                .child(
-                    h_flex()
-                        .gap(px(12.))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap(px(2.))
-                                .child(Label::new(heading).weight(FontWeight::MEDIUM))
-                                .child(status),
-                        )
-                        .child(action),
-                );
+            card = card.child(self.account_row(false, &provider.id, &title, subtitle.into(), action, cx));
             if let Some(login) = active {
-                card = card.child(self.render_login(login, cx));
+                card = card.child(div().px(px(16.)).pb(px(16.)).child(self.render_login(login, cx)));
             }
-            card.into_any_element()
-        })
-        .collect::<Vec<_>>();
-        self.section("Subscriptions", Some("sign in once, use it everywhere pi runs"), cx)
-            .child(h_flex().flex_wrap().items_start().gap(px(12.)).children(cards))
-            .child(
-                Label::new(
-                    "Claude Pro and Max are not offered here. Anthropic does not allow third-party apps to sign in with Claude.ai accounts, so use an Anthropic API key below.",
-                )
-                .size(LabelSize::Small)
-                .color(Color::Placeholder),
-            )
+        }
+        if !more.is_empty() {
+            let colors = cx.theme().colors.clone();
+            let label = if self.show_more {
+                "Show fewer".to_string()
+            } else {
+                format!("{} more sign-in options", more.len())
+            };
+            card = card.child(
+                h_flex()
+                    .id("accounts-more")
+                    .h(px(44.))
+                    .px(px(16.))
+                    .gap(px(8.))
+                    .border_t_1()
+                    .border_color(colors.border_variant)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.ghost_element_hover))
+                    .child(
+                        Icon::new(if self.show_more {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                    )
+                    .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_more = !this.show_more;
+                        cx.notify();
+                    })),
+            );
+        }
+        v_flex()
+            .child(self.label("Sign in", cx))
+            .child(card)
             .into_any_element()
     }
 
@@ -962,148 +1178,124 @@ impl ProvidersView {
     }
 
     fn render_api_keys(&self, cx: &mut Context<Self>) -> AnyElement {
+        const POPULAR: [&str; 6] = ["anthropic", "openai", "google", "openrouter", "deepseek", "xai"];
         let colors = cx.theme().colors.clone();
-        let query = self.filter.read(cx).text().to_lowercase();
-        let rows = self
+        let query = self.filter.read(cx).text().trim().to_lowercase();
+        let mut matches: Vec<&Provider> = self
             .providers
             .iter()
             .filter(|provider| provider.api_key)
             .filter(|provider| {
-                query.is_empty()
-                    || provider.name.to_lowercase().contains(&query)
-                    || provider.id.contains(&query)
-            })
-            .map(|provider| {
-                let id = provider.id.clone();
-                let editing = self
-                    .key_editor
-                    .as_ref()
-                    .filter(|(editing, _)| *editing == provider.id);
-                let has_key = provider.stored.as_deref() == Some("api_key");
-                let status: AnyElement = if has_key {
-                    pill("Key saved", cx)
-                } else if provider.configured {
-                    pill(
-                        &match &provider.source {
-                            Some(source) => format!("From {source}"),
-                            None => "Configured".to_string(),
-                        },
-                        cx,
-                    )
+                if query.is_empty() {
+                    provider.configured || POPULAR.contains(&provider.id.as_str())
                 } else {
-                    div().into_any_element()
-                };
-                let mut actions = h_flex().gap(px(4.));
-                if editing.is_none() {
-                    let edit_id = id.clone();
-                    actions = actions.child(
-                        Button::new(
-                            SharedString::from(format!("key-{id}")),
-                            if has_key { "Replace" } else { "Add key" },
-                        )
-                        .icon(IconName::Key)
-                        .style(ButtonStyle::Subtle)
+                    provider.name.to_lowercase().contains(&query) || provider.id.contains(&query)
+                }
+            })
+            .collect();
+        matches.sort_by_key(|provider| (!provider.configured, provider.name.clone()));
+
+        let mut card = self.list_card(cx).child(
+            h_flex()
+                .h(px(48.))
+                .px(px(16.))
+                .gap(px(10.))
+                .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
+                .child(div().flex_1().child(self.filter.clone())),
+        );
+        for provider in matches {
+            let id = provider.id.clone();
+            let has_key = provider.stored.as_deref() == Some("api_key");
+            let editing = self
+                .key_editor
+                .as_ref()
+                .filter(|(editing, _)| *editing == provider.id);
+            let subtitle: SharedString = if has_key {
+                "Key saved".into()
+            } else if provider.configured {
+                match &provider.source {
+                    Some(source) => format!("From {source}").into(),
+                    None => "Configured".into(),
+                }
+            } else {
+                format!("{} models", provider.models).into()
+            };
+            let mut action = h_flex().gap(px(4.));
+            if editing.is_none() {
+                let edit_id = id.clone();
+                action = action.child(
+                    Button::new(
+                        SharedString::from(format!("key-{id}")),
+                        if has_key { "Replace" } else { "Add key" },
+                    )
+                    .style(ButtonStyle::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let input = cx.new(|cx| {
+                            let mut input = TextInput::single_line("Paste the API key", cx);
+                            input.set_masked(true, cx);
+                            input
+                        });
+                        this.key_editor = Some((edit_id.clone(), input));
+                        this.focus_input = true;
+                        cx.notify();
+                    })),
+                );
+            }
+            if has_key {
+                let name = provider.name.clone();
+                let remove_id = id.clone();
+                action = action.child(
+                    IconButton::new(SharedString::from(format!("key-remove-{id}")), IconName::Trash)
+                        .tooltip(Tooltip::text("Remove the saved key"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let input = cx.new(|cx| {
-                                let mut input = TextInput::single_line("Paste the API key", cx);
-                                input.set_masked(true, cx);
-                                input
-                            });
-                            this.key_editor = Some((edit_id.clone(), input));
-                            this.focus_input = true;
+                            this.request(
+                                "logout",
+                                json!({ "provider": remove_id }),
+                                Pending::Logout(name.clone()),
+                            );
                             cx.notify();
                         })),
-                    );
-                }
-                if has_key {
-                    let name = provider.name.clone();
-                    let remove_id = id.clone();
-                    actions = actions.child(
-                        IconButton::new(SharedString::from(format!("key-remove-{id}")), IconName::Trash)
-                            .tooltip(Tooltip::text("Remove the saved key"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.request(
-                                    "logout",
-                                    json!({ "provider": remove_id }),
-                                    Pending::Logout(name.clone()),
-                                );
-                                cx.notify();
-                            })),
-                    );
-                }
-                let mut row = v_flex()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(colors.border_variant)
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .gap(px(8.))
-                                    .child(Label::new(provider.name.clone()).truncate())
-                                    .child(
-                                        Label::new(provider.id.clone())
-                                            .size(LabelSize::XSmall)
-                                            .color(Color::Placeholder)
-                                            .monospace(),
-                                    ),
-                            )
-                            .child(status)
-                            .child(actions),
-                    );
-                if let Some((_, input)) = editing {
-                    row = row.child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                text_field(input, &colors)
-                                    .flex_1()
-                                    .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
-                                        this.save_key(cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("key-save", "Save")
-                                    .style(ButtonStyle::Tinted(TintColor::Accent))
-                                    .on_click(cx.listener(|this, _, _, cx| this.save_key(cx))),
-                            )
-                            .child(
-                                Button::new("key-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.key_editor = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    );
-                }
-                row.into_any_element()
-            })
-            .collect::<Vec<_>>();
-        let empty = rows.is_empty();
-        self.section("API keys", Some("saved in pi's auth.json"), cx)
-            .child(text_field(&self.filter, &colors).max_w(px(320.)))
-            .child(
-                v_flex()
-                    .rounded(px(16.))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .bg(colors.panel_background)
-                    .children(rows)
-                    .when(empty, |list| {
-                        list.child(
-                            div().p(px(16.)).child(
-                                Label::new("No provider matches.").color(Color::Muted),
-                            ),
+                );
+            }
+            card = card.child(self.account_row(
+                false,
+                &provider.id,
+                &provider.name,
+                subtitle,
+                action.into_any_element(),
+                cx,
+            ));
+            if let Some((_, input)) = editing {
+                card = card.child(
+                    h_flex()
+                        .px(px(16.))
+                        .pb(px(14.))
+                        .gap(px(8.))
+                        .child(
+                            text_field(input, &colors)
+                                .flex_1()
+                                .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                                    this.save_key(cx)
+                                })),
                         )
-                    }),
-            )
+                        .child(
+                            connect_button("key-save", "Save", cx)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_key(cx))),
+                        )
+                        .child(
+                            Button::new("key-cancel", "Cancel")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.key_editor = None;
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        }
+        v_flex()
+            .child(self.label("API key", cx))
+            .child(card)
             .into_any_element()
     }
 
@@ -1114,9 +1306,12 @@ impl ProvidersView {
             ("LM Studio", "lmstudio", "http://localhost:1234/v1"),
             ("llama.cpp", "llamacpp", "http://localhost:8080/v1"),
         ];
-        self.section("Custom endpoint", Some("any OpenAI-compatible API"), cx)
+        v_flex()
+            .child(self.label("Local model or custom endpoint", cx))
             .child(
-                self.card(cx)
+                self.list_card(cx)
+                    .p(px(16.))
+                    .gap(px(12.))
                     .child(
                         h_flex()
                             .gap(px(6.))
@@ -1192,11 +1387,9 @@ impl Render for ProvidersView {
             if !self.embedded {
                 body.extend(self.render_usage(cx));
             }
-            body.push(self.render_subscriptions(cx));
+            body.push(self.render_accounts(cx));
             body.push(self.render_api_keys(cx));
-            if !self.embedded {
-                body.push(self.render_endpoint(cx));
-            }
+            body.push(self.render_endpoint(cx));
             body
         };
         div()
@@ -1211,9 +1404,10 @@ impl Render for ProvidersView {
                 v_flex()
                     .mx_auto()
                     .w_full()
-                    .max_w(px(920.))
-                    .px(px(32.))
+                    .max_w(px(if self.embedded { 640. } else { 720. }))
+                    .px(px(24.))
                     .py(px(if self.embedded { 0. } else { 32. }))
+                    .pb(px(32.))
                     .when(!self.embedded, |this| this.child(self.render_header(cx)))
                     .children(self.notice.as_ref().map(|(text, color)| {
                         div().pt(px(16.)).child(
@@ -1245,6 +1439,66 @@ fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpu
         .border_color(colors.border)
         .bg(colors.editor_background)
         .child(div().w_full().min_w(px(0.)).child(input.clone()))
+}
+
+/// A letter on a soft tint picked from the id, so each provider is recognisable.
+fn avatar(id: &str, name: &str, cx: &App) -> AnyElement {
+    let hue = id.bytes().fold(7u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as u32)) % 360;
+    let hue = hue as f32 / 360.;
+    let dark = cx.theme().is_dark();
+    div()
+        .size(px(34.))
+        .flex_none()
+        .rounded(px(10.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::hsla(hue, 0.6, 0.55, 0.16))
+        .text_color(gpui::hsla(hue, 0.55, if dark { 0.72 } else { 0.38 }, 1.))
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name.chars().next().unwrap_or('?').to_uppercase().to_string())
+        .into_any_element()
+}
+
+/// The one action that matters in a row: a small pill in the text color.
+fn connect_button(id: &str, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let colors = &cx.theme().colors;
+    h_flex()
+        .id(SharedString::from(id.to_string()))
+        .h(px(30.))
+        .px(px(14.))
+        .rounded_full()
+        .bg(colors.text)
+        .text_color(colors.editor_background)
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.85))
+        .child(label)
+}
+
+fn connected(cx: &App) -> AnyElement {
+    let _ = cx;
+    h_flex()
+        .gap(px(6.))
+        .child(Indicator::dot(Color::Success))
+        .child(Label::new("Connected").size(LabelSize::Small).color(Color::Muted))
+        .into_any_element()
+}
+
+/// Friendlier names for the sign-ins people look for.
+fn account_names(provider: &Provider) -> (String, String) {
+    match provider.id.as_str() {
+        "openai-codex" => ("ChatGPT".into(), "Your Plus or Pro plan, through Codex".into()),
+        "github-copilot" => ("GitHub Copilot".into(), "Your Copilot plan".into()),
+        "openrouter" => ("OpenRouter".into(), "One account, hundreds of models".into()),
+        _ => {
+            let (name, _) = provider.oauth.clone().unwrap_or_default();
+            let (heading, plan) = split_plan(&name);
+            (heading, plan.unwrap_or_else(|| format!("{} models", provider.models)))
+        }
+    }
 }
 
 fn pill(text: &str, cx: &App) -> AnyElement {
