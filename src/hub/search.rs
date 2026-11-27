@@ -603,8 +603,10 @@ impl HubView {
                         .items_center()
                         .px(px(22.))
                         .pb(px(28.))
+                        .relative()
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
+                        .children(crate::ui::scrollbar(&scroll, cx))
                         .children(
                             rows.into_iter()
                                 .map(|row| div().w_full().max_w(px(816.)).child(row)),

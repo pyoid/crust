@@ -360,6 +360,8 @@ pub struct HubView {
     command_held: bool,
     /// The Settings page replaces the main area while open.
     settings_page: Option<SettingsPage>,
+    settings_scroll: gpui::ScrollHandle,
+    sidebar_scroll: gpui::ScrollHandle,
     /// Sign-ins, keys and plan usage; alive all the time so usage stays fresh.
     providers: Entity<ProvidersView>,
     /// The Providers page replaces the main area while open.
@@ -526,6 +528,8 @@ impl HubView {
         .detach();
         let home = HomeState::new(cx);
         let mut this = Self {
+            settings_scroll: gpui::ScrollHandle::new(),
+            sidebar_scroll: gpui::ScrollHandle::new(),
             home,
             providers,
             providers_open: false,
@@ -1725,6 +1729,9 @@ impl HubView {
             .child(
                 div()
                     .id("sidebar-scroll")
+                    .relative()
+                    .track_scroll(&self.sidebar_scroll)
+                    .children(crate::ui::scrollbar(&self.sidebar_scroll, cx))
                     .when(
                         matches!(self.installation, InstallationState::Failed(_)),
                         |this| this.opacity(0.55),
@@ -3940,11 +3947,16 @@ impl HubView {
 
         div()
             .id("settings-page")
+            .relative()
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
+            .children(crate::ui::scrollbar(&self.settings_scroll, cx))
+            // A column: a row would stretch the page to the viewport and never scroll.
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
             .child(
                 v_flex()
                     .w_full()

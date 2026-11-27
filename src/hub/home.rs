@@ -64,6 +64,7 @@ pub(super) struct HomeState {
     pub(super) thinking: Option<String>,
     pub(super) model_search: Entity<TextInput>,
     pub(super) focus_search: bool,
+    pub(super) menu_scroll: gpui::ScrollHandle,
     pub(super) menu: Option<(HomeMenu, Point<Pixels>)>,
     pub(super) onboarding: Option<OnboardingStep>,
     pub(super) focus: bool,
@@ -81,6 +82,7 @@ impl HomeState {
             thinking: None,
             model_search,
             focus_search: false,
+            menu_scroll: gpui::ScrollHandle::new(),
             menu: None,
             onboarding: onboarding_marker()
                 .is_some_and(|marker| !marker.exists())
@@ -365,7 +367,7 @@ impl HubView {
                 .h(px(32.))
                 .px(px(12.))
                 .gap(px(8.))
-                .rounded(px(4.))
+                .rounded_full()
                 .cursor_pointer()
                 .bg(colors.element_background)
                 .when(open, |this| this.bg(colors.element_active))
@@ -413,9 +415,10 @@ impl HubView {
         } else {
             (colors.text.opacity(0.12), colors.text.opacity(0.38))
         };
+        // Rounder than other cards on purpose: the composer is the app's front door.
         let card = v_flex()
             .w_full()
-            .rounded(px(8.))
+            .rounded(px(24.))
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
@@ -424,8 +427,8 @@ impl HubView {
             .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| this.send_home(cx)))
             .child(
                 div()
-                    .px(px(20.))
-                    .pt(px(18.))
+                    .px(px(24.))
+                    .pt(px(20.))
                     .pb(px(10.))
                     .min_h(px(76.))
                     .text_size(px(15.))
@@ -434,8 +437,8 @@ impl HubView {
             )
             .child(
                 h_flex()
-                    .px(px(12.))
-                    .pb(px(12.))
+                    .px(px(14.))
+                    .pb(px(14.))
                     .gap(px(6.))
                     .child(chip(
                         "home-workspace",
@@ -453,7 +456,7 @@ impl HubView {
                         div()
                             .id("home-send")
                             .size(px(32.))
-                            .rounded(px(4.))
+                            .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
@@ -612,9 +615,12 @@ impl HubView {
         };
         let mut list = v_flex()
             .id("home-menu")
+            .relative()
             .w(px(280.))
             .max_h(px(360.))
             .overflow_y_scroll()
+            .track_scroll(&self.home.menu_scroll)
+            .children(crate::ui::scrollbar(&self.home.menu_scroll, cx))
             .p(px(4.))
             .gap(px(2.))
             .rounded(px(8.))

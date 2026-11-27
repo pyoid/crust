@@ -113,6 +113,7 @@ pub struct ProvidersView {
     animation: AnimationTicker,
     _claude_task: Task<()>,
     show_more: bool,
+    scroll: gpui::ScrollHandle,
     /// Models pi can use right now, extensions' included.
     models: Vec<PickerModel>,
     _models_task: Task<()>,
@@ -189,6 +190,7 @@ impl ProvidersView {
             animation: AnimationTicker::default(),
             _claude_task: Task::ready(()),
             show_more: false,
+            scroll: gpui::ScrollHandle::new(),
             models: Vec::new(),
             _models_task: Task::ready(()),
             embedded: false,
@@ -1757,10 +1759,13 @@ impl Render for ProvidersView {
         let page = div()
             .id("providers-page")
             .track_focus(&self.focus_handle)
+            .relative()
             .flex_1()
             .min_h(px(0.))
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(crate::ui::scrollbar(&self.scroll, cx))
             .bg(colors.editor_background)
             .child(
                 v_flex()

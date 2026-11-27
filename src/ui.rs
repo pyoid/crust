@@ -10,6 +10,7 @@ mod button;
 mod icon;
 mod label;
 mod list_item;
+mod scrollbar;
 pub mod pi_gui_theme;
 mod theme;
 pub mod user_theme;
@@ -19,6 +20,7 @@ pub use button::{Button, ButtonSize, ButtonStyle, IconButton, TintColor};
 pub use icon::{Assets, Icon, IconName, IconSize, Spinner};
 pub use label::{Label, LabelSize, LoadingLabel};
 pub use list_item::{Indicator, KeyHint, ListItem, Tooltip};
+pub use scrollbar::scrollbar;
 pub use theme::{ActiveTheme, Color, SyntaxColors, Theme, ThemeColors};
 
 use gpui::{Div, div, prelude::*};
