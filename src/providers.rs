@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::jsonl::{JsonlMessage, JsonlProcess};
 use crate::pi::{self, Installation};
 use crate::text_input::TextInput;
+use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
 
 /// How often plan usage is read again while the app runs.
@@ -67,6 +68,15 @@ enum Pending {
     AddEndpoint,
 }
 
+struct ClaudeLogin {
+    /// Dropping it ends `claude auth login`.
+    _process: JsonlProcess,
+    url: Option<String>,
+    wants_code: bool,
+    code: Entity<TextInput>,
+    status: Option<String>,
+}
+
 struct LoginState {
     id: u64,
     provider: String,
@@ -91,9 +101,17 @@ pub struct ProvidersView {
     pending: HashMap<u64, Pending>,
     providers: Vec<Provider>,
     loaded: bool,
-    /// Claude Pro/Max through Claude Code: (extension installed, claude CLI, signed in).
-    claude: Option<(bool, Option<String>, Option<bool>)>,
+    /// Claude Pro/Max through Claude Code: (extension installed, claude CLI, signed in, email).
+    claude: Option<(bool, Option<String>, Option<bool>, Option<String>)>,
+    /// Claude Code's own `claude auth login`, shown as a panel.
+    claude_login: Option<ClaudeLogin>,
+    _claude_login_task: Task<()>,
+    _claude_poll: Task<()>,
     claude_busy: bool,
+    /// `pi install` while it runs, and the last line it printed.
+    claude_install: Option<JsonlProcess>,
+    claude_status: Option<String>,
+    animation: AnimationTicker,
     _claude_task: Task<()>,
     show_more: bool,
     /// Models pi can use right now: (provider, id, name).
@@ -162,7 +180,13 @@ impl ProvidersView {
             providers: Vec::new(),
             loaded: false,
             claude: None,
+            claude_login: None,
+            _claude_login_task: Task::ready(()),
+            _claude_poll: Task::ready(()),
             claude_busy: false,
+            claude_install: None,
+            claude_status: None,
+            animation: AnimationTicker::default(),
             _claude_task: Task::ready(()),
             show_more: false,
             models: Vec::new(),
@@ -233,6 +257,7 @@ impl ProvidersView {
     /// Whether any provider can be used: a sign-in, a key or an environment variable.
     pub fn has_connection(&self) -> bool {
         self.providers.iter().any(|provider| provider.configured)
+            || self.claude.as_ref().is_some_and(|claude| claude.2 == Some(true))
     }
 
     pub fn provider_name_for(&self, id: &str) -> String {
@@ -398,6 +423,7 @@ impl ProvidersView {
                         result["installed"].as_bool().unwrap_or(false),
                         result["cli"].as_str().map(str::to_string),
                         result["signedIn"].as_bool(),
+                        result["email"].as_str().map(str::to_string),
                     ));
                 }
             }
@@ -588,101 +614,384 @@ impl ProvidersView {
         cx.notify();
     }
 
-    /// Installs pi-claude-bridge into pi, the way `pi install` does it.
+    /// Installs pi-claude-bridge into pi, the way `pi install` does it,
+    /// showing pi's output as it goes.
     fn install_claude_bridge(&mut self, cx: &mut Context<Self>) {
         let Some(executable) = self.executable.clone() else {
             return;
         };
+        let mut command = crate::platform::command(&executable);
+        command
+            .args(["install", "npm:pi-claude-bridge"])
+            .env("PATH", pi::path_with_executable_dir(&executable));
+        let (process, mut receiver) = match JsonlProcess::spawn(&mut command) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                self.notice = Some((format!("Could not run pi: {error}"), Color::Error));
+                cx.notify();
+                return;
+            }
+        };
+        self.claude_install = Some(process);
         self.claude_busy = true;
+        self.claude_status = Some("Starting pi install".to_string());
         cx.notify();
-        let run = cx.background_spawn(async move {
-            crate::platform::command(&executable)
-                .args(["install", "npm:pi-claude-bridge"])
-                .env("PATH", pi::path_with_executable_dir(&executable))
-                .output()
-        });
         self._claude_task = cx.spawn(async move |this, cx| {
-            let output = run.await;
-            this.update(cx, |this, cx| {
-                this.claude_busy = false;
-                this.notice = Some(match output {
-                    Ok(output) if output.status.success() => {
-                        this.sign_in_claude(cx);
-                        (
-                            "Finish signing in in the Claude Code window, then press Check again. New sessions can then use claude-bridge models."
-                                .to_string(),
-                            Color::Muted,
-                        )
-                    }
-                    Ok(output) => {
-                        let text = String::from_utf8_lossy(&output.stderr);
-                        (
-                            format!(
-                                "Could not install pi-claude-bridge. {}",
-                                text.trim().lines().last().unwrap_or("pi install failed")
-                            ),
-                            Color::Error,
-                        )
-                    }
-                    Err(error) => (format!("Could not run pi: {error}"), Color::Error),
-                });
-                this.refresh_all(cx);
-            })
-            .ok();
+            while let Some(message) = receiver.next().await {
+                let keep_going = this
+                    .update(cx, |this, cx| match message {
+                        // pi install prints plain text, which the JSON reader hands over as is.
+                        JsonlMessage::Malformed(line) => {
+                            let line = line.trim();
+                            if !line.is_empty() {
+                                this.claude_status = Some(line.chars().take(80).collect());
+                                cx.notify();
+                            }
+                            true
+                        }
+                        JsonlMessage::Record(_) => true,
+                        JsonlMessage::Exited { status, stderr_tail } => {
+                            this.finish_claude_install(
+                                status.is_some_and(|status| status.success()),
+                                stderr_tail,
+                                cx,
+                            );
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
         });
     }
 
-    /// Opens Claude Code's own sign-in in a terminal window. The login and
-    /// its tokens stay with Claude Code; the app never sees them.
+    fn finish_claude_install(&mut self, succeeded: bool, stderr: String, cx: &mut Context<Self>) {
+        self.claude_busy = false;
+        self.claude_install = None;
+        self.claude_status = None;
+        if succeeded {
+            self.sign_in_claude(cx);
+        } else {
+            self.notice = Some((
+                format!(
+                    "Could not install pi-claude-bridge. {}",
+                    stderr.trim().lines().last().unwrap_or("pi install failed")
+                ),
+                Color::Error,
+            ));
+        }
+        self.refresh_all(cx);
+    }
+
+    /// Starts Claude Code's own `claude auth login` without a window and shows
+    /// its steps in a panel: the sign-in link, a field for the code if Claude
+    /// asks for one, and a check every two seconds that closes it when done.
+    /// The login and its tokens stay with Claude Code.
     fn sign_in_claude(&mut self, cx: &mut Context<Self>) {
-        let cli = self.claude.as_ref().and_then(|(_, cli, _)| cli.clone());
-        let program = match &cli {
-            Some(cli) => format!("\"{cli}\""),
-            None => "npx -y @anthropic-ai/claude-code".to_string(),
+        let Some(cli) = self.claude.as_ref().and_then(|(_, cli, _, _)| cli.clone()) else {
+            self.notice = Some((
+                "Claude Code is not installed yet. Press Connect to set it up.".to_string(),
+                Color::Warning,
+            ));
+            cx.notify();
+            return;
         };
-        let spawned = {
+        // Through a shell so Claude Code's messages on stderr arrive as lines too.
+        let mut command = {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt as _;
-                // `start` opens a new console; the outer quotes keep cmd /K from eating the inner ones.
-                std::process::Command::new("cmd")
-                    .raw_arg(format!(
-                        "/C start \"Claude Code sign-in\" cmd /K \"{program} auth login\""
-                    ))
-                    .spawn()
+                let mut command = crate::platform::command("cmd");
+                command.raw_arg(format!("/C \"\"{cli}\" auth login --claudeai 2>&1\""));
+                command
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             {
-                crate::platform::command("osascript")
-                    .args([
-                        "-e",
-                        &format!(
-                            "tell application \"Terminal\" to do script \"{} auth login\"",
-                            program.replace('"', "\\\"")
-                        ),
-                        "-e",
-                        "tell application \"Terminal\" to activate",
-                    ])
-                    .spawn()
-            }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            {
-                crate::platform::command("x-terminal-emulator")
-                    .args(["-e", &format!("{program} auth login")])
-                    .spawn()
+                let mut command = crate::platform::command("sh");
+                command.args(["-c", "\"$0\" auth login --claudeai 2>&1", &cli]);
+                command
             }
         };
-        self.notice = Some(match spawned {
-            Ok(_) => (
-                "Finish signing in in the Claude Code window, then press Check again.".to_string(),
-                Color::Muted,
-            ),
-            Err(_) => (
-                format!("Open a terminal and run: {program} auth login"),
-                Color::Warning,
-            ),
+        let (process, mut receiver) = match JsonlProcess::spawn(&mut command) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                self.notice = Some((format!("Could not start Claude Code: {error}"), Color::Error));
+                cx.notify();
+                return;
+            }
+        };
+        let code = cx.new(|cx| TextInput::single_line("Paste the code from the page", cx));
+        self.claude_login = Some(ClaudeLogin {
+            _process: process,
+            url: None,
+            wants_code: false,
+            code,
+            status: None,
         });
+        self.notice = None;
         cx.notify();
+
+        self._claude_login_task = cx.spawn(async move |this, cx| {
+            while let Some(message) = receiver.next().await {
+                let open = this
+                    .update(cx, |this, cx| match message {
+                        JsonlMessage::Malformed(line) => {
+                            this.claude_login_line(&line, cx);
+                            true
+                        }
+                        JsonlMessage::Record(_) => true,
+                        JsonlMessage::Exited { .. } => {
+                            // Finished or gave up; the status check decides which.
+                            this.check_claude_login(cx);
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+        });
+        self._claude_poll = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let still_open = this
+                    .update(cx, |this, cx| {
+                        this.check_claude_login(cx);
+                        this.claude_login.is_some()
+                    })
+                    .unwrap_or(false);
+                if !still_open {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn claude_login_line(&mut self, line: &str, cx: &mut Context<Self>) {
+        let Some(login) = self.claude_login.as_mut() else {
+            return;
+        };
+        let line = strip_ansi(line);
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        if login.url.is_none()
+            && let Some(start) = line.find("https://")
+        {
+            let url: String = line[start..]
+                .chars()
+                .take_while(|character| !character.is_whitespace())
+                .collect();
+            login.url = Some(url);
+        }
+        let lower = line.to_lowercase();
+        if lower.contains("paste") || lower.contains("code") {
+            login.wants_code = true;
+        }
+        if !line.contains("https://") {
+            login.status = Some(line.chars().take(120).collect());
+        }
+        cx.notify();
+    }
+
+    /// Asks Claude Code whether it is signed in; closes the panel when it is.
+    fn check_claude_login(&mut self, cx: &mut Context<Self>) {
+        let Some(cli) = self.claude.as_ref().and_then(|(_, cli, _, _)| cli.clone()) else {
+            return;
+        };
+        let status = cx.background_spawn(async move {
+            crate::platform::command(&cli)
+                .args(["auth", "status", "--json"])
+                .output()
+                .ok()
+                .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok())
+                .is_some_and(|status| status["loggedIn"].as_bool() == Some(true))
+        });
+        cx.spawn(async move |this, cx| {
+            let signed_in = status.await;
+            this.update(cx, |this, cx| {
+                if signed_in && this.claude_login.take().is_some() {
+                    this.notice = Some((
+                        "Claude Code is connected. Pick a claude-bridge model in a new session.".to_string(),
+                        Color::Success,
+                    ));
+                    this.refresh_all(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn submit_claude_code(&mut self, cx: &mut Context<Self>) {
+        let Some(login) = self.claude_login.as_mut() else {
+            return;
+        };
+        let code = login.code.read(cx).text().trim().to_string();
+        if code.is_empty() {
+            return;
+        }
+        if login._process.send_line(&code).is_ok() {
+            login.status = Some("Checking the code".to_string());
+            login.code.update(cx, |input, cx| input.clear(cx));
+        }
+        cx.notify();
+    }
+
+    fn render_claude_login(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let login = self.claude_login.as_ref()?;
+        let colors = cx.theme().colors.clone();
+        let step = |number: &'static str, title: &'static str, body: AnyElement| {
+            h_flex()
+                .items_start()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .size(px(22.))
+                        .flex_none()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(colors.element_background)
+                        .child(Label::new(number).size(LabelSize::XSmall).weight(FontWeight::SEMIBOLD)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(8.))
+                        .child(Label::new(title).weight(FontWeight::MEDIUM))
+                        .child(body),
+                )
+        };
+        let open_step: AnyElement = match &login.url {
+            Some(url) => {
+                let url = url.clone();
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        connect_button("claude-login-open", "Open sign-in page", cx)
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    )
+                    .into_any_element()
+            }
+            None => h_flex()
+                .gap(px(8.))
+                .child(Spinner::new().size(IconSize::XSmall))
+                .child(LoadingLabel::new("Starting Claude Code").size(LabelSize::Small))
+                .into_any_element(),
+        };
+        let code_step: AnyElement = if login.wants_code {
+            h_flex()
+                .gap(px(8.))
+                .child(
+                    text_field(&login.code, &colors)
+                        .flex_1()
+                        .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                            this.submit_claude_code(cx)
+                        })),
+                )
+                .child(
+                    connect_button("claude-login-submit", "Submit", cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_claude_code(cx))),
+                )
+                .into_any_element()
+        } else {
+            Label::new("Sign in with your Claude account and approve Claude Code.")
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .into_any_element()
+        };
+        let card = v_flex()
+            .id("claude-login")
+            .w(px(440.))
+            .p(px(24.))
+            .gap(px(20.))
+            .rounded(px(20.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .occlude()
+            .child(
+                h_flex()
+                    .gap(px(12.))
+                    .child(avatar("claude-code", "Claude Code", cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_size(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Sign in to Claude Code"),
+                            )
+                            .child(
+                                Label::new("Uses your Claude Pro or Max plan")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        IconButton::new("claude-login-close", IconName::Close)
+                            .tooltip(Tooltip::text("Cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.claude_login = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(step("1", "Open the sign-in page", open_step))
+            .child(step(
+                "2",
+                if login.wants_code { "Paste the code" } else { "Approve access" },
+                code_step,
+            ))
+            .child(
+                h_flex()
+                    .pt(px(4.))
+                    .gap(px(8.))
+                    .border_t_1()
+                    .border_color(colors.border_variant)
+                    .pt(px(14.))
+                    .child(Spinner::new().size(IconSize::XSmall))
+                    .child(
+                        Label::new(
+                            login
+                                .status
+                                .clone()
+                                .unwrap_or_else(|| "Checking automatically".to_string()),
+                        )
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                    ),
+            );
+        let viewport = window.viewport_size();
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(gpui::point(px(0.), px(0.))).child(
+                    div()
+                        .id("claude-login-backdrop")
+                        .w(viewport.width)
+                        .h(viewport.height)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::black().opacity(0.4))
+                        .occlude()
+                        .child(card),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
     }
 
     fn provider_name(&self, id: &str) -> String {
@@ -852,6 +1161,7 @@ impl ProvidersView {
         id: &str,
         title: &str,
         subtitle: SharedString,
+        extra: Option<AnyElement>,
         action: AnyElement,
         cx: &App,
     ) -> gpui::Div {
@@ -867,23 +1177,36 @@ impl ProvidersView {
                     .flex_1()
                     .min_w(px(0.))
                     .child(Label::new(title.to_string()).weight(FontWeight::MEDIUM))
-                    .child(Label::new(subtitle).size(LabelSize::Small).color(Color::Muted)),
+                    .child(Label::new(subtitle).size(LabelSize::Small).color(Color::Muted))
+                    .children(extra),
             )
             .child(action)
     }
 
     fn render_claude_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (installed, _, signed_in) = self.claude.clone().unwrap_or((false, None, None));
-        let (subtitle, action): (&str, AnyElement) = if self.claude_busy {
-            (
-                "Setting up Claude Code for pi",
-                h_flex()
-                    .gap(px(6.))
-                    .child(Spinner::new().size(IconSize::XSmall))
-                    .child(LoadingLabel::new("Installing").size(LabelSize::Small))
-                    .into_any_element(),
-            )
-        } else if !installed {
+        let (installed, _, signed_in, email) = self.claude.clone().unwrap_or((false, None, None, None));
+        if self.claude_busy {
+            let status = self
+                .claude_status
+                .clone()
+                .unwrap_or_else(|| "Installing".to_string());
+            return self
+                .account_row(
+                    true,
+                    "claude-code",
+                    "Claude Code",
+                    status.into(),
+                    Some(progress_bar(cx)),
+                    Label::new("Installing…")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .into_any_element(),
+                    cx,
+                )
+                .h(px(76.))
+                .into_any_element();
+        }
+        let (subtitle, action): (&str, AnyElement) = if !installed {
             (
                 "Your Claude Pro or Max plan",
                 connect_button("claude-connect", "Connect", cx)
@@ -891,28 +1214,22 @@ impl ProvidersView {
                     .into_any_element(),
             )
         } else if signed_in == Some(true) {
-            (
-                "Connected. Pick a claude-bridge model in a new session",
-                connected(cx),
-            )
+            let subtitle: SharedString = match email {
+                Some(email) => format!("Connected as {email}").into(),
+                None => "Connected. Pick a claude-bridge model in a new session".into(),
+            };
+            return self
+                .account_row(true, "claude-code", "Claude Code", subtitle, None, connected(cx), cx)
+                .into_any_element();
         } else {
             (
                 "Your Claude Pro or Max plan",
-                h_flex()
-                    .gap(px(4.))
-                    .child(
-                        Button::new("claude-check", "Check again")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
-                    )
-                    .child(
-                        connect_button("claude-connect", "Connect", cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.sign_in_claude(cx))),
-                    )
+                connect_button("claude-connect", "Connect", cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_claude(cx)))
                     .into_any_element(),
             )
         };
-        self.account_row(true, "claude-code", "Claude Code", subtitle.into(), action, cx)
+        self.account_row(true, "claude-code", "Claude Code", subtitle.into(), None, action, cx)
             .into_any_element()
     }
 
@@ -979,7 +1296,7 @@ impl ProvidersView {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_login(&provider, cx)))
                     .into_any_element()
             };
-            card = card.child(self.account_row(false, &provider.id, &title, subtitle.into(), action, cx));
+            card = card.child(self.account_row(false, &provider.id, &title, subtitle.into(), None, action, cx));
             if let Some(login) = active {
                 card = card.child(div().px(px(16.)).pb(px(16.)).child(self.render_login(login, cx)));
             }
@@ -1265,6 +1582,7 @@ impl ProvidersView {
                 &provider.id,
                 &provider.name,
                 subtitle,
+                None,
                 action.into_any_element(),
                 cx,
             ));
@@ -1370,6 +1688,7 @@ impl Render for ProvidersView {
                 window.focus(&input.focus_handle(cx));
             }
         }
+        self.animation.set_active(self.claude_busy, cx);
         let colors = cx.theme().colors.clone();
         let body: Vec<AnyElement> = if let Some(error) = &self.bridge_error {
             vec![
@@ -1396,7 +1715,8 @@ impl Render for ProvidersView {
             body.push(self.render_endpoint(cx));
             body
         };
-        div()
+        let overlay = self.render_claude_login(window, cx);
+        let page = div()
             .id("providers-page")
             .track_focus(&self.focus_handle)
             .flex_1()
@@ -1426,8 +1746,38 @@ impl Render for ProvidersView {
                         )
                     }))
                     .children(body),
-            )
+            );
+        // The sign-in panel sits over the page, outside its scroll area.
+        div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .size_full()
+            .child(page)
+            .children(overlay)
     }
+}
+
+/// Claude Code's output can carry terminal colors; keep the text.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\u{1b}' {
+            // ESC [ parameters, then one final byte in @..~
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(character);
+    }
+    out
 }
 
 // ---- Pieces -------------------------------------------------------------
@@ -1511,6 +1861,34 @@ fn provider_logo(id: &str) -> Option<IconName> {
         .into_iter()
         .find(|(prefix, _)| id == *prefix || id.starts_with(&format!("{prefix}-")))
         .map(|(_, logo)| logo)
+}
+
+/// An indeterminate bar: pi install reports no percentage, so a segment
+/// sweeps across instead of a number that would be made up.
+fn progress_bar(cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    const SEGMENT: f32 = 0.35;
+    let sweep = crate::ui::animation_phase(Duration::from_millis(1400));
+    div()
+        .relative()
+        .mt(px(6.))
+        .h(px(4.))
+        .w_full()
+        .max_w(px(260.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(colors.element_background)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(relative(sweep * (1. + SEGMENT) - SEGMENT))
+                .w(relative(SEGMENT))
+                .rounded_full()
+                .bg(colors.text_accent),
+        )
+        .into_any_element()
 }
 
 /// The one action that matters in a row: a small pill in the text color.
@@ -1825,6 +2203,12 @@ mod tests {
     fn plan_names_split_off_the_brackets() {
         assert_eq!(split_plan("OpenAI (ChatGPT Plus/Pro)"), ("OpenAI".into(), Some("ChatGPT Plus/Pro".into())));
         assert_eq!(split_plan("Radius"), ("Radius".into(), None));
+    }
+
+    #[test]
+    fn terminal_colors_are_stripped() {
+        assert_eq!(strip_ansi("\u{1b}[1mOpen\u{1b}[0m https://claude.ai/x"), "Open https://claude.ai/x");
+        assert_eq!(strip_ansi("plain"), "plain");
     }
 
     #[test]

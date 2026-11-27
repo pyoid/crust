@@ -14,7 +14,7 @@ pub mod pi_gui_theme;
 mod theme;
 pub mod user_theme;
 
-pub use animation::AnimationTicker;
+pub use animation::{AnimationTicker, phase as animation_phase};
 pub use button::{Button, ButtonSize, ButtonStyle, IconButton, TintColor};
 pub use icon::{Assets, Icon, IconName, IconSize, Spinner};
 pub use label::{Label, LabelSize, LoadingLabel};

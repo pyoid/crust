@@ -94,6 +94,15 @@ impl JsonlProcess {
             .send(line)
             .map_err(|_| "the process does not accept input".to_string())
     }
+
+    /// Queues one line of plain text, for programs that prompt for input.
+    pub fn send_line(&self, line: &str) -> Result<(), String> {
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "the process has stopped".to_string())?
+            .send(line.to_string())
+            .map_err(|_| "the process does not accept input".to_string())
+    }
 }
 
 impl Drop for JsonlProcess {

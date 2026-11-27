@@ -267,10 +267,25 @@ async function claudeCode() {
 		const settings = JSON.parse(await readFile(join(getAgentDir(), "settings.json"), "utf8"));
 		installed = JSON.stringify(settings.packages ?? []).includes("pi-claude-bridge");
 	} catch {}
+	const cli = await findClaude();
+	// Claude Code answers for itself; the file check is only for when it is missing.
+	if (cli) {
+		const { execFile } = await import("node:child_process");
+		const status = await new Promise((resolve) =>
+			execFile(cli, ["auth", "status", "--json"], { timeout: 15000, windowsHide: true }, (_error, stdout) => {
+				try {
+					resolve(JSON.parse(stdout));
+				} catch {
+					resolve(null);
+				}
+			}),
+		);
+		if (status) return { installed, cli, signedIn: Boolean(status.loggedIn), email: status.email ?? null };
+	}
 	const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 	// macOS keeps the login in the Keychain, which we do not touch: unknown there.
 	const signedIn = process.platform === "darwin" ? null : existsSync(join(configDir, ".credentials.json"));
-	return { installed, cli: await findClaude(), signedIn };
+	return { installed, cli, signedIn, email: null };
 }
 
 // ---- Loop ------------------------------------------------------------------
