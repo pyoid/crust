@@ -37,10 +37,11 @@ pub enum ButtonSize {
 impl ButtonSize {
     fn height(self) -> Pixels {
         match self {
-            ButtonSize::Large => px(32.),
-            ButtonSize::Medium => px(28.),
-            ButtonSize::Default => px(22.),
-            ButtonSize::Compact => px(18.),
+            // Windows control heights: 32 standard, 24 compact, 40 for prominent actions.
+            ButtonSize::Large => px(40.),
+            ButtonSize::Medium => px(32.),
+            ButtonSize::Default => px(32.),
+            ButtonSize::Compact => px(24.),
         }
     }
 }
@@ -53,15 +54,19 @@ struct StyleColors {
 }
 
 impl ButtonStyle {
+    /// Standard: raised fill with a strong 1px border. Subtle: transparent.
+    /// Tinted accent: the screen's one primary, accent fill. Error: danger fill.
+    /// Hover and press add the text colour at 8% and 12%.
     fn colors(self, cx: &App) -> StyleColors {
         let colors = &cx.theme().colors;
         let transparent = gpui::transparent_black();
+        let over = |fill: Hsla, amount: f32| fill.blend(colors.text.opacity(amount));
         match self {
-            ButtonStyle::Filled => StyleColors {
-                background: colors.element_background,
-                hover: colors.element_hover,
-                active: colors.element_active,
-                border: None,
+            ButtonStyle::Filled | ButtonStyle::Outlined => StyleColors {
+                background: colors.elevated_surface_background,
+                hover: over(colors.elevated_surface_background, 0.08),
+                active: over(colors.elevated_surface_background, 0.12),
+                border: Some(colors.border),
             },
             ButtonStyle::Subtle => StyleColors {
                 background: transparent,
@@ -69,25 +74,17 @@ impl ButtonStyle {
                 active: colors.ghost_element_active,
                 border: None,
             },
-            ButtonStyle::Outlined => StyleColors {
-                background: transparent,
-                hover: colors.ghost_element_hover,
-                active: colors.ghost_element_active,
-                border: Some(colors.border),
-            },
-            // Themes define status backgrounds as opaque (Ayu) or translucent
-            // (One Dark); mixing in the accent works for both.
             ButtonStyle::Tinted(TintColor::Accent) => StyleColors {
-                background: colors.info_background,
-                hover: colors.info_background.blend(colors.info.opacity(0.15)),
-                active: colors.info_background.blend(colors.info.opacity(0.28)),
-                border: Some(colors.info.opacity(0.35)),
+                background: colors.text_accent,
+                hover: colors.text_accent.blend(colors.editor_background.opacity(0.12)),
+                active: colors.text_accent.blend(colors.editor_background.opacity(0.2)),
+                border: None,
             },
             ButtonStyle::Tinted(TintColor::Error) => StyleColors {
-                background: colors.error_background,
-                hover: colors.error_background.blend(colors.error.opacity(0.15)),
-                active: colors.error_background.blend(colors.error.opacity(0.28)),
-                border: Some(colors.error.opacity(0.35)),
+                background: colors.error,
+                hover: colors.error.blend(colors.editor_background.opacity(0.12)),
+                active: colors.error.blend(colors.editor_background.opacity(0.2)),
+                border: None,
             },
         }
     }
@@ -137,8 +134,7 @@ impl ButtonLike {
 
     fn style_foreground(&self) -> Option<Color> {
         match self.style {
-            ButtonStyle::Tinted(TintColor::Accent) => Some(Color::Accent),
-            ButtonStyle::Tinted(TintColor::Error) => Some(Color::Error),
+            ButtonStyle::Tinted(_) => Some(Color::OnAccent),
             _ => None,
         }
     }
@@ -160,12 +156,12 @@ impl ButtonLike {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(4.))
+            .gap(px(6.))
             .h(height)
-            .rounded(px(5.))
+            .rounded(px(4.))
             .bg(background)
             .when(self.square, |this| this.w(height))
-            .when(!self.square, |this| this.px(px(8.)))
+            .when(!self.square, |this| this.px(px(12.)))
             .when(self.full_width, |this| this.w_full())
             .when_some(colors.border, |this, border| {
                 this.border_1().border_color(border)

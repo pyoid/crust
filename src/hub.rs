@@ -83,7 +83,8 @@ const SESSIONS_PER_WORKSPACE: usize = 20;
 const PLUGIN_LOAD_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Our own title bar replaces the native one (see `main.rs`). The traffic
 /// lights are placed at (12, 11) so they sit centered in this height.
-pub const TITLE_BAR_HEIGHT: f32 = 38.;
+// Windows: 48 when the title bar holds more than the caption (search, account, status).
+pub const TITLE_BAR_HEIGHT: f32 = 48.;
 /// Room for the macOS traffic lights, as in Zed's `TRAFFIC_LIGHT_PADDING`.
 const TRAFFIC_LIGHT_PADDING: f32 = 84.;
 
@@ -1798,10 +1799,10 @@ impl HubView {
                     DockSide::Left => this.rounded_bl(corners.bottom_left),
                     DockSide::Right => this.rounded_br(corners.bottom_right),
                 })
-                .border_color(colors.border_variant)
-                .map(|this| match side {
-                    DockSide::Left => this.border_r_1(),
-                    DockSide::Right => this.border_l_1(),
+                // The left sidebar sits flush on the base layer; the right dock
+                // borders the content layer it sits beside.
+                .when(side == DockSide::Right, |this| {
+                    this.border_l_1().border_color(colors.border_variant)
                 })
                 .child(body)
                 .child(handle)
@@ -4577,8 +4578,6 @@ impl HubView {
             } else {
                 colors.title_bar_inactive_background
             })
-            .border_b_1()
-            .border_color(colors.border_variant)
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
@@ -4627,9 +4626,9 @@ impl HubView {
                     ))
                     .pr(px(10.))
                     .gap(px(12.))
-                    .when(!self.docks.dock(DockSide::Left).open, |this| {
-                        this.children(self.render_dock_toggle(DockSide::Left, cx))
-                    })
+                    // Windows title bar: pane toggle, then the app icon and name.
+                    .children(self.render_dock_toggle(DockSide::Left, cx))
+                    .child(home::mark(16., colors.text_muted))
                     .child(div().flex_1().min_w(px(0.)).flex().child(breadcrumb))
                     .children(plugin_statuses)
                     .children(status)
@@ -4934,10 +4933,18 @@ impl Render for HubView {
                     .min_h(px(0.))
                     .children(self.render_dock(DockSide::Left, corners, cx))
                     .child(
+                        // Content layer: one solid surface on the base, rounded
+                        // only where it meets the title bar and sidebar.
                         v_flex()
                             .flex_1()
                             .min_w(px(0.))
                             .h_full()
+                            .bg(colors.editor_background)
+                            .rounded_tl(px(8.))
+                            .border_t_1()
+                            .border_l_1()
+                            .border_color(colors.border_variant)
+                            .overflow_hidden()
                             .children(self.render_tab_bar(cx))
                             .children(notice)
                             .child(main),

@@ -3,8 +3,8 @@
   "appearance": "dark",
   "background": "#002b36",
   "text": "#93a1a1",
-  "accent": "#268bd2",
+  "accent": "#3295da",
   "added": "#859900",
-  "removed": "#dc322f",
+  "removed": "#e56866",
   "warning": "#b58900"
 }

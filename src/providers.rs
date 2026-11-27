@@ -913,7 +913,8 @@ impl ProvidersView {
                 h_flex()
                     .gap(px(8.))
                     .child(
-                        connect_button("claude-login-open", "Open sign-in page", cx)
+                        Button::new("claude-login-open", "Open sign-in page")
+                            .style(ButtonStyle::Tinted(TintColor::Accent))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     )
                     .into_any_element()
@@ -950,7 +951,7 @@ impl ProvidersView {
             .w(px(440.))
             .p(px(24.))
             .gap(px(20.))
-            .rounded(px(20.))
+            .rounded(px(8.))
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
@@ -1056,8 +1057,8 @@ impl ProvidersView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(24.))
-                            .line_height(px(32.))
+                            .text_size(px(28.))
+                            .line_height(px(36.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Providers"),
                     )
@@ -1109,9 +1110,9 @@ impl ProvidersView {
     fn card(&self, cx: &App) -> gpui::Div {
         let colors = &cx.theme().colors;
         v_flex()
-            .p(px(18.))
-            .gap(px(14.))
-            .rounded(px(16.))
+            .p(px(16.))
+            .gap(px(12.))
+            .rounded(px(8.))
             .bg(colors.panel_background)
             .border_1()
             .border_color(colors.border_variant)
@@ -1175,11 +1176,11 @@ impl ProvidersView {
 
     fn label(&self, text: &str, cx: &App) -> AnyElement {
         div()
-            .pt(px(28.))
-            .pb(px(10.))
-            .px(px(4.))
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
+            .pt(px(24.))
+            .pb(px(8.))
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().colors.text_muted)
             .child(text.to_string())
             .into_any_element()
@@ -1188,7 +1189,7 @@ impl ProvidersView {
     fn list_card(&self, cx: &App) -> gpui::Div {
         let colors = &cx.theme().colors;
         v_flex()
-            .rounded(px(16.))
+            .rounded(px(8.))
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
@@ -1208,7 +1209,7 @@ impl ProvidersView {
     ) -> gpui::Div {
         let colors = &cx.theme().colors;
         h_flex()
-            .h(px(64.))
+            .h(px(56.))
             .px(px(16.))
             .gap(px(12.))
             .when(!first, |row| row.border_t_1().border_color(colors.border_variant))
@@ -1562,7 +1563,7 @@ impl ProvidersView {
                 .px(px(16.))
                 .gap(px(10.))
                 .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-                .child(div().flex_1().child(self.filter.clone())),
+                .child(div().flex_1().w_full().min_w(px(0.)).child(self.filter.clone())),
         );
         for provider in matches {
             let id = provider.id.clone();
@@ -1589,7 +1590,7 @@ impl ProvidersView {
                         SharedString::from(format!("key-{id}")),
                         if has_key { "Replace" } else { "Add key" },
                     )
-                    .style(ButtonStyle::Subtle)
+                    .style(ButtonStyle::Outlined)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let input = cx.new(|cx| {
                             let mut input = TextInput::single_line("Paste the API key", cx);
@@ -1825,11 +1826,11 @@ fn strip_ansi(text: &str) -> String {
 
 fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpui::Div {
     div()
-        .h(px(36.))
+        .h(px(32.))
         .px(px(12.))
         .flex()
         .items_center()
-        .rounded(px(10.))
+        .rounded(px(4.))
         .border_1()
         .border_color(colors.border)
         .bg(colors.editor_background)
@@ -1840,9 +1841,9 @@ fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpu
 fn avatar(id: &str, name: &str, cx: &App) -> AnyElement {
     let colors = &cx.theme().colors;
     let tile = div()
-        .size(px(34.))
+        .size(px(32.))
         .flex_none()
-        .rounded(px(10.))
+        .rounded(px(4.))
         .flex()
         .items_center()
         .justify_center()
@@ -1935,17 +1936,23 @@ fn progress_bar(cx: &App) -> AnyElement {
 /// The one action that matters in a row: a small pill in the text color.
 fn connect_button(id: &str, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
     let colors = &cx.theme().colors;
+    let raised = colors.elevated_surface_background;
     h_flex()
         .id(SharedString::from(id.to_string()))
-        .h(px(30.))
-        .px(px(14.))
-        .rounded_full()
-        .bg(colors.text)
-        .text_color(colors.editor_background)
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
+        .h(px(32.))
+        .min_w(px(88.))
+        .px(px(12.))
+        .justify_center()
+        .rounded(px(4.))
+        .bg(raised)
+        .border_1()
+        .border_color(colors.border)
+        .text_color(colors.text)
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
+        .hover(|style| style.bg(raised.blend(colors.text.opacity(0.08))))
+        .active(|style| style.bg(raised.blend(colors.text.opacity(0.12))))
         .child(label)
 }
 

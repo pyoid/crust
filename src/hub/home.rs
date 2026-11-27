@@ -167,56 +167,45 @@ impl HubView {
         v_flex()
             .flex_none()
             .px(px(8.))
-            .gap(px(8.))
-            // Logo row: mark and name, the collapse toggle at the end.
-            .child(
-                h_flex()
-                    .h(px(52.))
-                    .pl(px(8.))
-                    .gap(px(8.))
-                    .child(mark(22., colors.text))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(18.))
-                            .line_height(px(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Windowpane"),
-                    )
-                    .child(
-                        IconButton::new("sidebar-collapse", IconName::PanelLeft)
-                            .tooltip(Tooltip::with_keys("Hide sidebar", "⌘B"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_dock_open(DockSide::Left, false, cx)
-                            })),
-                    ),
-            )
+            .pt(px(8.))
+            .gap(px(4.))
             .child(
                 h_flex()
                     .id("new-session")
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(px(12.))
-                    .when(home_open, |this| this.bg(colors.ghost_element_selected))
-                    .gap(px(8.))
+                    .relative()
+                    .h(px(40.))
+                    .px(px(12.))
+                    .rounded(px(4.))
+                    .when(home_open, |this| {
+                        this.bg(colors.ghost_element_selected).child(selection_bar(colors.text_accent))
+                    })
+                    .gap(px(12.))
                     .cursor_pointer()
-                    .hover(|style| style.bg(colors.ghost_element_hover))
+                    .when(!home_open, |this| this.hover(|style| style.bg(colors.ghost_element_hover)))
                     .child(Icon::new(IconName::CirclePlus).size(IconSize::Small))
-                    .child(div().flex_1().text_size(px(14.)).child("New Session"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.))
+                            .when(home_open, |this| this.font_weight(FontWeight::SEMIBOLD))
+                            .child("New session"),
+                    )
                     .child(KeyHint::new("⌘N"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_home(cx))),
             )
             // Section header: label, then search, filter and add folder.
             .child(
                 h_flex()
-                    .h(px(36.))
-                    .mt(px(6.))
-                    .pl(px(8.))
+                    .h(px(32.))
+                    .mt(px(8.))
+                    .pl(px(12.))
                     .gap(px(2.))
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(14.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.text_muted)
                             .child("Workspaces"),
                     )
@@ -258,18 +247,20 @@ impl HubView {
 
     pub(super) fn render_sidebar_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
+        let open = self.settings_page.is_some();
         h_flex()
             .id("sidebar-settings")
-            .h(px(32.))
-            .px(px(8.))
+            .relative()
+            .h(px(40.))
+            .px(px(12.))
             .mx(px(-4.))
-            .gap(px(8.))
-            .rounded(px(8.))
+            .gap(px(12.))
+            .rounded(px(4.))
             .cursor_pointer()
-            .when(self.settings_page.is_some(), |this| {
-                this.bg(colors.ghost_element_selected)
+            .when(open, |this| {
+                this.bg(colors.ghost_element_selected).child(selection_bar(colors.text_accent))
             })
-            .hover(|style| style.bg(colors.ghost_element_hover))
+            .when(!open, |this| this.hover(|style| style.bg(colors.ghost_element_hover)))
             .when_some(
                 match &self.installation {
                     InstallationState::Ready(installation) => Some(installation.version),
@@ -313,7 +304,7 @@ impl HubView {
                 .any(|(p, i, _, reasoning)| p == provider && i == id && *reasoning),
         };
         let thinking_label: SharedString = match &self.home.thinking {
-            Some(level) => format!("Thinking: {level}").into(),
+            Some(level) => format!("{}{} thinking", level[..1].to_uppercase(), &level[1..]).into(),
             None => "Thinking".into(),
         };
 
@@ -321,10 +312,10 @@ impl HubView {
             let open = self.home.menu.is_some_and(|(open, _)| open == menu);
             h_flex()
                 .id(id)
-                .h(px(30.))
-                .px(px(10.))
-                .gap(px(6.))
-                .rounded(px(10.))
+                .h(px(32.))
+                .px(px(12.))
+                .gap(px(8.))
+                .rounded(px(4.))
                 .cursor_pointer()
                 .bg(colors.element_background)
                 .when(open, |this| this.bg(colors.element_active))
@@ -361,20 +352,20 @@ impl HubView {
             .child(mark(28., colors.text))
             .child(
                 div()
-                    .text_size(px(26.))
-                    .line_height(px(32.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(28.))
+                    .line_height(px(36.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("What should we build?"),
             );
 
-        let send_background = if has_text {
-            colors.text_accent
+        let (send_background, send_icon) = if has_text {
+            (colors.text_accent, colors.editor_background)
         } else {
-            colors.text_accent.opacity(0.35)
+            (colors.text.opacity(0.12), colors.text.opacity(0.38))
         };
         let card = v_flex()
             .w_full()
-            .rounded(px(28.))
+            .rounded(px(8.))
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
@@ -412,7 +403,7 @@ impl HubView {
                         div()
                             .id("home-send")
                             .size(px(32.))
-                            .rounded_full()
+                            .rounded(px(4.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -422,7 +413,7 @@ impl HubView {
                                 svg()
                                     .path(IconName::ArrowUp.path())
                                     .size(px(16.))
-                                    .text_color(gpui::white()),
+                                    .text_color(send_icon),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.send_home(cx))),
                     ),
@@ -453,9 +444,9 @@ impl HubView {
             h_flex()
                 .id(id)
                 .h(px(32.))
-                .px(px(10.))
+                .px(px(12.))
                 .gap(px(8.))
-                .rounded(px(8.))
+                .rounded(px(4.))
                 .cursor_pointer()
                 .when(selected, |this| this.bg(colors.ghost_element_selected))
                 .hover(|style| style.bg(colors.ghost_element_hover))
@@ -467,9 +458,9 @@ impl HubView {
             .w(px(280.))
             .max_h(px(360.))
             .overflow_y_scroll()
-            .p(px(6.))
+            .p(px(4.))
             .gap(px(2.))
-            .rounded(px(14.))
+            .rounded(px(8.))
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
@@ -532,11 +523,11 @@ impl HubView {
                 let colors = cx.theme().colors.clone();
                 list = list.child(
                     h_flex()
-                        .h(px(36.))
-                        .px(px(10.))
+                        .h(px(32.))
+                        .px(px(12.))
                         .mb(px(4.))
                         .gap(px(8.))
-                        .rounded(px(10.))
+                        .rounded(px(4.))
                         .bg(colors.element_background)
                         .key_context("HomeModelSearch")
                         .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
@@ -547,7 +538,7 @@ impl HubView {
                             }
                         }))
                         .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-                        .child(div().flex_1().child(self.home.model_search.clone())),
+                        .child(div().flex_1().w_full().min_w(px(0.)).child(self.home.model_search.clone())),
                 );
                 list = list.child(
                     item(
@@ -800,6 +791,18 @@ impl HubView {
     }
 }
 
+/// The 3x16 accent bar that marks the selected navigation row.
+pub(super) fn selection_bar(color: gpui::Hsla) -> impl IntoElement {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(12.))
+        .w(px(3.))
+        .h(px(16.))
+        .rounded(px(1.5))
+        .bg(color)
+}
+
 /// The Windowpane mark: Lucide's app-window.
 pub(super) fn mark(size: f32, color: gpui::Hsla) -> impl IntoElement {
     svg()
@@ -811,9 +814,9 @@ pub(super) fn mark(size: f32, color: gpui::Hsla) -> impl IntoElement {
 
 fn title(text: &'static str) -> impl IntoElement {
     div()
-        .text_size(px(26.))
-        .line_height(px(32.))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(28.))
+        .line_height(px(36.))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(text)
 }
 
@@ -823,13 +826,15 @@ pub(super) fn primary_button(id: &'static str, label: &'static str, cx: &App) ->
     h_flex()
         .id(id)
         .h(px(40.))
-        .px(px(22.))
-        .rounded_full()
-        .bg(colors.text)
+        .min_w(px(120.))
+        .px(px(20.))
+        .justify_center()
+        .rounded(px(4.))
+        .bg(colors.text_accent)
         .text_color(colors.editor_background)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|style| style.opacity(0.88))
+        .hover(|style| style.bg(colors.text_accent.blend(colors.editor_background.opacity(0.12))))
         .child(label)
 }
 
@@ -865,7 +870,7 @@ pub(super) fn theme_tile(
     let picture = div()
         .w(px(182.))
         .h(px(104.))
-        .rounded(px(12.))
+        .rounded(px(4.))
         .border_1()
         .border_color(colors.border_variant)
         .child(gpui::img(image).size_full());
@@ -875,7 +880,7 @@ pub(super) fn theme_tile(
         .w(px(198.))
         .p(px(6.))
         .gap(px(8.))
-        .rounded(px(18.))
+        .rounded(px(8.))
         .border_2()
         .border_color(if selected {
             colors.text_accent
@@ -987,7 +992,7 @@ fn preview_svg(light: &crate::ui::ThemeColors, dark: Option<&crate::ui::ThemeCol
     format!(
         concat!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{sw}\" height=\"{sh}\" viewBox=\"0 0 {w} {h}\">",
-            "<defs><clipPath id=\"round\"><rect width=\"{w}\" height=\"{h}\" rx=\"11\"/></clipPath>",
+            "<defs><clipPath id=\"round\"><rect width=\"{w}\" height=\"{h}\" rx=\"3\"/></clipPath>",
             "<clipPath id=\"half\"><polygon points=\"{w},0 {w},{h} 0,{h}\"/></clipPath></defs>",
             "{body}</svg>"
         ),
