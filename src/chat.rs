@@ -3363,12 +3363,13 @@ impl ChatView {
                             .w_full()
                             .rounded(px(8.))
                             .border_1()
+                            // A raised input on the content layer; focus takes the focus colour.
                             .border_color(if focused {
                                 colors.border_focused
                             } else {
-                                colors.border
+                                colors.border_variant
                             })
-                            .bg(colors.panel_background)
+                            .bg(colors.elevated_surface_background)
                             .when(!ready, |this| this.opacity(0.6))
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 window.focus(&composer_focus);
@@ -3378,8 +3379,8 @@ impl ChatView {
                             .child(
                                 h_flex()
                                     .gap(px(8.))
-                                    .px(px(8.))
-                                    .pb(px(6.))
+                                    .px(px(12.))
+                                    .pb(px(8.))
                                     .child(
                                         h_flex()
                                             .flex_1()
@@ -3443,19 +3444,20 @@ impl Render for ChatView {
                     .gap(px(10.))
                     .child(Spinner::new().size(IconSize::Large).color(Color::Muted))
                     .child(LoadingLabel::new("Loading session history…")),
+                // Empty state: heading, then one line on what belongs here.
                 Connection::Ready(_) => v_flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(4.))
                     .child(
-                        Icon::new(IconName::Sparkle)
-                            .size(IconSize::Large)
-                            .color(Color::Placeholder),
+                        div()
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Start a task"),
                     )
-                    .child(Label::new("Ready").color(Color::Muted))
                     .child(
-                        Label::new("Describe a task below. Enter sends it to pi.")
-                            .size(LabelSize::Small)
-                            .color(Color::Placeholder),
+                        Label::new("Describe what you want below. Enter sends it, Shift+Enter adds a line.")
+                            .color(Color::Muted),
                     ),
                 Connection::Failed(_) | Connection::Exited(_) => v_flex(),
             };

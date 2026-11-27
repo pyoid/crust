@@ -3640,11 +3640,11 @@ impl HubView {
                 .into_any_element()
         };
         let group = |title: SharedString| {
-            div().pt(px(24.)).pb(px(4.)).child(
+            // Section header: Body Strong 14/20 in secondary text.
+            div().pt(px(32.)).pb(px(4.)).child(
                 Label::new(title)
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder)
-                    .weight(FontWeight::MEDIUM),
+                    .color(Color::Muted)
+                    .weight(FontWeight::SEMIBOLD),
             )
         };
 
@@ -3861,7 +3861,7 @@ impl HubView {
                     )
                     .child(
                         Label::new(format!(
-                            "Saved in {path_label}. The file is the source of truth: edit it by hand or let an agent change it, and the app applies it on save."
+                            "Saved in {path_label}. The file is the source of truth. Edit it by hand or let an agent change it, and the app applies it on save."
                         ))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
@@ -3922,7 +3922,7 @@ impl HubView {
                             .child(Label::new("Theme"))
                             .child(
                                 Label::new(format!(
-                                    "Pick a look, or ask pi in any chat: \"make me a theme called Ocean\". New themes appear here at once. Files live in {themes_label}."
+                                    "Pick a look, or ask pi in any chat to make you one, like an Ocean theme. New themes appear here at once. Files live in {themes_label}."
                                 ))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),

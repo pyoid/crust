@@ -110,6 +110,8 @@ impl HubView {
                 }
             },
         };
+        // add_workspace keys entries by the canonical path; look the chat up the same way.
+        let workspace = workspace.canonicalize().unwrap_or(workspace);
         self.add_workspace(workspace.clone(), cx);
         self.save(cx);
         let model = self
