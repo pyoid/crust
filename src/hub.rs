@@ -1855,7 +1855,7 @@ impl HubView {
             .enumerate()
             .map(|(index, (name, view))| self.render_tab(index + 1, &name, view, cx))
             .collect();
-        if tabs.is_empty() {
+        if tabs.len() < 2 {
             return None;
         }
         let close_all = (tabs.len() > 1).then(|| {
@@ -2471,12 +2471,8 @@ impl HubView {
             );
 
         let header = ListItem::new(workspace_id("workspace"))
-            .start_slot(Icon::new(folder).size(IconSize::Small).color(if entry.expanded {
-                Color::Accent
-            } else {
-                Color::Muted
-            }))
-            .child(Label::new(entry.name.clone()).truncate())
+            .start_slot(Icon::new(folder).size(IconSize::Small).color(Color::Muted))
+            .child(Label::new(entry.name.clone()).color(Color::Muted).truncate())
             .when_some(status, |this, status| this.end_slot(status))
             .end_hover_slot(row_actions)
             .tooltip(Tooltip::text(path.display().to_string()))
@@ -2792,6 +2788,7 @@ impl HubView {
         };
 
         let item = ListItem::new(row.id.clone())
+            .indent_level(1)
             .toggle_state(is_active)
             .start_slot(div().w(px(16.)).flex().justify_center().child(marker))
             .child(title)
@@ -3477,7 +3474,7 @@ impl HubView {
     }
 
     /// The fullest plan limit, or a plain button when there is none. Opens Providers.
-    fn render_usage_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_usage_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
         let chip = h_flex()
             .id("usage-chip")
@@ -3492,7 +3489,8 @@ impl HubView {
                 this.open_providers(&OpenProviders, window, cx)
             }));
         match self.providers.read(cx).headline() {
-            Some((name, percent)) => {
+            None => None,
+            Some((name, percent)) => Some({
                 let color = if percent >= 90. {
                     colors.error
                 } else if percent >= 70. {
@@ -3517,16 +3515,11 @@ impl HubView {
                     )
                     .child(
                         Label::new(format!("{name} {percent:.0}%"))
-                            .size(LabelSize::XSmall)
+                            .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
                     .into_any_element()
-            }
-            None => chip
-                .tooltip(Tooltip::text("Providers, keys and usage"))
-                .child(Icon::new(IconName::Key).size(IconSize::XSmall).color(Color::Muted))
-                .child(Label::new("Providers").size(LabelSize::XSmall).color(Color::Muted))
-                .into_any_element(),
+            }),
         }
     }
 
@@ -4639,36 +4632,23 @@ impl HubView {
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_else(|| workspace.display().to_string())
                     });
+                // Codex-style: the session title, then its project in muted text.
                 let breadcrumb = h_flex()
                     .id("title-breadcrumb")
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .min_w(px(0.))
                     .tooltip(Tooltip::text(sessions::display_path(workspace)))
                     .child(
-                        Icon::new(IconName::Folder)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        div().flex_none().child(
-                            Label::new(workspace_name)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(IconSize::XSmall)
-                            .color(Color::Placeholder),
-                    )
-                    .child(
                         div().min_w(px(0.)).child(
-                            Label::new(chat.title())
-                                .size(LabelSize::Small)
-                                .weight(FontWeight::MEDIUM)
-                                .color(text_color)
-                                .truncate(),
+                            Label::new(home::shorten(&chat.title(), 64))
+                                .weight(FontWeight::SEMIBOLD)
+                                .color(text_color),
                         ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(Label::new(workspace_name).color(Color::Muted)),
                     )
                     .into_any_element();
                 let status = match chat.status() {
@@ -4676,14 +4656,8 @@ impl HubView {
                         .gap(px(6.))
                         .child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
                         .child(LoadingLabel::new("Working").size(LabelSize::Small)),
-                    ChatStatus::Ready => h_flex()
-                        .gap(px(6.))
-                        .child(Indicator::dot(Color::Success))
-                        .child(
-                            Label::new("Ready")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
+                    // Ready is the normal state; only say something when it isn't.
+                    ChatStatus::Ready => h_flex(),
                     ChatStatus::Stopped => h_flex()
                         .gap(px(6.))
                         .child(Indicator::dot(Color::Error))
@@ -4696,9 +4670,9 @@ impl HubView {
                 (breadcrumb, Some(status))
             }
             None => (
-                Label::new("Windowpane")
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder)
+                Label::new("New session")
+                    .weight(FontWeight::SEMIBOLD)
+                    .color(text_color)
                     .into_any_element(),
                 None,
             ),
@@ -4713,8 +4687,7 @@ impl HubView {
         let (breadcrumb, status) = if let Some(title) = page_title {
             (
                 Label::new(title)
-                    .size(LabelSize::Small)
-                    .weight(FontWeight::MEDIUM)
+                    .weight(FontWeight::SEMIBOLD)
                     .color(text_color)
                     .into_any_element(),
                 None,
@@ -4863,13 +4836,12 @@ impl HubView {
                     .gap(px(12.))
                     // Windows title bar: pane toggle, then the app icon and name.
                     .children(self.render_dock_toggle(DockSide::Left, cx))
-                    .child(home::mark(16., colors.text_muted))
                     .child(div().flex_1().min_w(px(0.)).flex().child(breadcrumb))
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_pill(cx))
                     .children(self.render_update_chip(cx))
-                    .child(self.render_usage_chip(cx))
+                    .children(self.render_usage_chip(cx))
                     .when(
                         !self.workspaces.iter().all(|entry| entry.chats.is_empty()),
                         |this| {

@@ -176,6 +176,35 @@ impl HubView {
 
     // ---- Sidebar ----------------------------------------------------------
 
+    /// One quiet sidebar row: icon and label, a soft fill when it is where you are.
+    fn nav_row(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        label: &'static str,
+        keys: Option<&'static str>,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = cx.theme().colors.clone();
+        h_flex()
+            .id(id)
+            .h(px(32.))
+            .px(px(10.))
+            .gap(px(10.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .when(selected, |this| this.bg(colors.ghost_element_selected))
+            .when(!selected, |this| this.hover(|style| style.bg(colors.ghost_element_hover)))
+            .child(Icon::new(icon).size(IconSize::Small).color(if selected {
+                Color::Default
+            } else {
+                Color::Muted
+            }))
+            .child(div().flex_1().child(Label::new(label)))
+            .children(keys.map(KeyHint::new))
+    }
+
     pub(super) fn render_sidebar_top(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let home_open = self.active_chat.is_none()
@@ -187,56 +216,40 @@ impl HubView {
             .flex_none()
             .px(px(8.))
             .pt(px(8.))
-            .gap(px(4.))
+            .gap(px(2.))
             .child(
-                h_flex()
-                    .id("new-session")
-                    .relative()
-                    .h(px(40.))
-                    .px(px(12.))
-                    .rounded(px(4.))
-                    .when(home_open, |this| {
-                        this.bg(colors.ghost_element_selected).child(selection_bar(colors.text_accent))
-                    })
-                    .gap(px(12.))
-                    .cursor_pointer()
-                    .when(!home_open, |this| this.hover(|style| style.bg(colors.ghost_element_hover)))
-                    .child(Icon::new(IconName::CirclePlus).size(IconSize::Small))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(14.))
-                            .when(home_open, |this| this.font_weight(FontWeight::SEMIBOLD))
-                            .child("New session"),
-                    )
-                    .child(KeyHint::new("⌘N"))
+                self.nav_row("new-session", IconName::Pencil, "New session", None, home_open, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.open_home(cx))),
             )
-            // Section header: label, then search, filter and add folder.
+            .child(
+                self.nav_row("nav-search", IconName::Search, "Search", Some("⌘K"), self.search_open, cx)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_session_search(&SearchSessions, window, cx)
+                    })),
+            )
+            .child(
+                self.nav_row("nav-providers", IconName::Key, "Providers", None, self.providers_open, cx)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_providers(&OpenProviders, window, cx)
+                    })),
+            )
+            // Section label, muted, with its two actions.
             .child(
                 h_flex()
-                    .h(px(32.))
-                    .mt(px(8.))
-                    .pl(px(12.))
+                    .h(px(28.))
+                    .mt(px(14.))
+                    .pl(px(10.))
                     .gap(px(2.))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
                             .text_color(colors.text_muted)
                             .child("Workspaces"),
                     )
                     .child(
-                        IconButton::new("sidebar-search", IconName::Search)
-                            .tooltip(Tooltip::with_keys("Search sessions", "⌘K"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_session_search(&SearchSessions, window, cx)
-                            })),
-                    )
-                    .child(
                         IconButton::new("sidebar-filter", IconName::Sliders)
+                            .size(ButtonSize::Compact)
                             .toggle_state(showing_hidden)
                             .tooltip(Tooltip::text(if showing_hidden {
                                 "Hide hidden sessions"
@@ -255,6 +268,7 @@ impl HubView {
                     )
                     .child(
                         IconButton::new("sidebar-add-folder", IconName::FolderPlus)
+                            .size(ButtonSize::Compact)
                             .tooltip(Tooltip::with_keys("Add a workspace folder", "⌘O"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.prompt_add_workspace(&AddWorkspace, window, cx)
@@ -265,20 +279,9 @@ impl HubView {
     }
 
     pub(super) fn render_sidebar_help(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let open = self.home.menu.is_some_and(|(menu, _)| menu == HomeMenu::Help);
-        h_flex()
-            .id("sidebar-help")
-            .h(px(40.))
-            .px(px(12.))
+        self.nav_row("sidebar-help", IconName::Info, "Help", None, open, cx)
             .mx(px(-4.))
-            .gap(px(12.))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .when(open, |this| this.bg(colors.ghost_element_hover))
-            .hover(|style| style.bg(colors.ghost_element_hover))
-            .child(Icon::new(IconName::Info).size(IconSize::Small))
-            .child(Label::new("Help"))
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 let position = event.position();
                 this.home.menu = match this.home.menu {
@@ -292,30 +295,15 @@ impl HubView {
     }
 
     pub(super) fn render_sidebar_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let open = self.settings_page.is_some();
-        h_flex()
-            .id("sidebar-settings")
-            .relative()
-            .h(px(40.))
-            .px(px(12.))
+        let version = match &self.installation {
+            InstallationState::Ready(installation) => Some(installation.version),
+            _ => None,
+        };
+        self.nav_row("sidebar-settings", IconName::Settings, "Settings", None, self.settings_page.is_some(), cx)
             .mx(px(-4.))
-            .gap(px(12.))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .when(open, |this| {
-                this.bg(colors.ghost_element_selected).child(selection_bar(colors.text_accent))
+            .when_some(version, |this, version| {
+                this.tooltip(Tooltip::text(format!("Settings · pi {version}")))
             })
-            .when(!open, |this| this.hover(|style| style.bg(colors.ghost_element_hover)))
-            .when_some(
-                match &self.installation {
-                    InstallationState::Ready(installation) => Some(installation.version),
-                    _ => None,
-                },
-                |this, version| this.tooltip(Tooltip::text(format!("Settings · pi {version}"))),
-            )
-            .child(Icon::new(IconName::Settings).size(IconSize::Small))
-            .child(Label::new("Settings"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_settings(&OpenSettings, window, cx)
             }))
@@ -980,18 +968,6 @@ pub(super) fn shorten(text: &str, max: usize) -> String {
     let mut chars = text.chars();
     let head: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() { format!("{}…", head.trim_end()) } else { head }
-}
-
-/// The 3x16 accent bar that marks the selected navigation row.
-pub(super) fn selection_bar(color: gpui::Hsla) -> impl IntoElement {
-    div()
-        .absolute()
-        .left_0()
-        .top(px(12.))
-        .w(px(3.))
-        .h(px(16.))
-        .rounded(px(1.5))
-        .bg(color)
 }
 
 /// The Windowpane mark: Lucide's app-window.

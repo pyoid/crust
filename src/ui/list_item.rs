@@ -5,8 +5,8 @@ use gpui::{
 use super::label::{Label, LabelSize};
 use super::theme::{ActiveTheme as _, Color};
 
-// Windows list and navigation rows.
-const ROW_HEIGHT: f32 = 40.;
+// Quiet, dense rows like Codex's sidebar.
+const ROW_HEIGHT: f32 = 32.;
 const INDENT_WIDTH: f32 = 14.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -104,20 +104,9 @@ impl RenderOnce for ListItem {
             .h(px(ROW_HEIGHT))
             .pl(px(10. + self.indent_level as f32 * INDENT_WIDTH))
             .pr(px(4.))
-            .rounded(px(4.))
-            // Selected: raised fill plus a 3x16 accent bar, so it never reads as hover.
-            .when(self.selected, |this| {
-                this.bg(colors.ghost_element_selected).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px((ROW_HEIGHT - 16.) / 2.))
-                        .w(px(3.))
-                        .h(px(16.))
-                        .rounded(px(1.5))
-                        .bg(colors.text_accent),
-                )
-            })
+            .rounded(px(6.))
+            // Selected: a soft fill, nothing louder.
+            .when(self.selected, |this| this.bg(colors.ghost_element_selected))
             .when(!self.selected, |this| {
                 this.hover(|style| style.bg(colors.ghost_element_hover))
             })
