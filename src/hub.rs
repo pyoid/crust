@@ -1734,6 +1734,30 @@ impl HubView {
                     .overflow_y_scroll()
                     .px(px(6.))
                     .pb(px(10.))
+                    .when(workspaces.is_empty(), |this| {
+                        // Empty state: what belongs here, then how to add it.
+                        this.child(
+                            v_flex()
+                                .px(px(14.))
+                                .pt(px(4.))
+                                .gap(px(8.))
+                                .items_start()
+                                .child(
+                                    Label::new("Chats and folders you open appear here.")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .child(
+                                    Button::new("sidebar-open-folder", "Open a folder")
+                                        .icon(IconName::FolderPlus)
+                                        .style(ButtonStyle::Subtle)
+                                        .size(ButtonSize::Compact)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.prompt_add_workspace(&AddWorkspace, window, cx)
+                                        })),
+                                ),
+                        )
+                    })
                     .children(workspaces),
             )
             .child(self.render_installation_status(cx))
