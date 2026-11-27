@@ -427,6 +427,7 @@ impl HubView {
             .gap(px(20.))
             .child(headline)
             .child(card)
+            .children(self.render_connect_hint(cx))
             .children(self.render_recent(cx));
 
         v_flex()
@@ -438,6 +439,34 @@ impl HubView {
             .bg(colors.editor_background)
             .child(stack)
             .into_any_element()
+    }
+
+    /// A blocked action says why: with no provider connected, a line under the
+    /// composer explains it and offers the way out (a standard button, since
+    /// Send keeps the screen's one accent).
+    fn render_connect_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let providers = self.providers.read(cx);
+        if providers.has_connection() || !providers.is_loaded() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .gap(px(8.))
+                .px(px(4.))
+                .child(Icon::new(IconName::Info).size(IconSize::Small).color(Color::Muted))
+                .child(
+                    Label::new("Connect a model provider to start a chat.")
+                        .color(Color::Muted),
+                )
+                .child(
+                    Button::new("home-connect", "Connect")
+                        .style(ButtonStyle::Outlined)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_providers(&OpenProviders, window, cx)
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// "Jump back in": the latest sessions across every workspace, so Home

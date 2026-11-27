@@ -303,6 +303,11 @@ impl ProvidersView {
         });
     }
 
+    /// Whether pi's provider list has arrived (so "nothing connected" is known).
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
     /// Whether any provider can be used: a sign-in, a key or an environment variable.
     pub fn has_connection(&self) -> bool {
         self.providers.iter().any(|provider| provider.configured)
