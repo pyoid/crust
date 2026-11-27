@@ -863,12 +863,24 @@ pub(super) fn theme_tile(
             let dark = crate::ui::Theme::windowpane(true).colors;
             // Light window, then the dark theme over the lower-right half as one
             // anti-aliased triangle, with the dark composer drawn on top.
+            // No solid background: anything under the dark half would show as a
+            // light fringe where the rounded clip anti-aliases.
             picture
-                .bg(light.editor_background)
+                .child(
+                    svg()
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .path(IconName::DiagonalUpper.path())
+                        .text_color(light.editor_background),
+                )
                 .child(
                     v_flex()
+                        .absolute()
+                        .top_0()
+                        .left_0()
                         .w(px(44.))
-                        .h_full()
+                        .h(px(70.))
                         .p(px(6.))
                         .gap(px(4.))
                         .bg(light.panel_background)
