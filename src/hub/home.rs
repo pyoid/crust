@@ -426,7 +426,8 @@ impl HubView {
             .max_w(px(720.))
             .gap(px(20.))
             .child(headline)
-            .child(card);
+            .child(card)
+            .children(self.render_recent(cx));
 
         v_flex()
             .flex_1()
@@ -437,6 +438,83 @@ impl HubView {
             .bg(colors.editor_background)
             .child(stack)
             .into_any_element()
+    }
+
+    /// "Jump back in": the latest sessions across every workspace, so Home
+    /// leads with continuing work. Always-visible cards, no hover-only controls.
+    fn render_recent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme().colors.clone();
+        let mut recent: Vec<(PathBuf, SharedString, &SessionSummary)> = self
+            .workspaces
+            .iter()
+            .flat_map(|entry| {
+                entry
+                    .sessions
+                    .iter()
+                    .filter(|summary| !self.hidden_sessions.contains(&summary.path))
+                    .map(move |summary| (entry.path.clone(), entry.name.clone(), summary))
+            })
+            .collect();
+        if recent.is_empty() {
+            return None;
+        }
+        recent.sort_by(|a, b| b.2.modified.cmp(&a.2.modified));
+        let cards = recent.into_iter().take(4).map(|(workspace, name, summary)| {
+            let file = summary.path.clone();
+            let caption = format!("{name} · {}", sessions::relative_age(summary.modified));
+            h_flex()
+                .id(ElementId::Path(summary.path.as_path().into()))
+                .flex_basis(gpui::relative(0.48))
+                .flex_grow()
+                .min_w(px(240.))
+                .h(px(72.))
+                .px(px(16.))
+                .gap(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(colors.elevated_surface_background)
+                .cursor_pointer()
+                .hover(|style| {
+                    style.bg(colors.elevated_surface_background.blend(colors.text.opacity(0.08)))
+                })
+                .child(
+                    div()
+                        .size(px(32.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(colors.element_hover)
+                        .child(Icon::new(IconName::MessageSquare).size(IconSize::Small).color(Color::Muted)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(Label::new(shorten(&summary.title, 56)).weight(FontWeight::SEMIBOLD))
+                        .child(Label::new(caption).size(LabelSize::Small).color(Color::Muted)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_session(&workspace, file.clone(), cx)
+                }))
+        });
+        Some(
+            v_flex()
+                .gap(px(12.))
+                .pt(px(12.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text_muted)
+                        .child("Jump back in"),
+                )
+                .child(h_flex().flex_wrap().gap(px(12.)).children(cards))
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_home_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -793,6 +871,14 @@ impl HubView {
     }
 }
 
+/// `text` cut to `max` characters with an ellipsis; gpui's truncate needs a
+/// fixed width these flexible cards do not have.
+fn shorten(text: &str, max: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() { format!("{}…", head.trim_end()) } else { head }
+}
+
 /// The 3x16 accent bar that marks the selected navigation row.
 pub(super) fn selection_bar(color: gpui::Hsla) -> impl IntoElement {
     div()
@@ -1037,6 +1123,12 @@ pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_titles_are_shortened() {
+        assert_eq!(shorten("short", 10), "short");
+        assert_eq!(shorten("a much longer title", 6), "a much…");
+    }
 
     #[test]
     fn previews_are_valid_svg() {
