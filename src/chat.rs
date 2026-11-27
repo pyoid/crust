@@ -995,11 +995,16 @@ impl ChatView {
         &mut self,
         message: &str,
         model: Option<(String, String)>,
+        thinking: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if let Some((provider, id)) = model {
             self.switching_model = true;
             self.send_all([json!({ "type": "set_model", "provider": provider, "modelId": id })]);
+        }
+        if let Some(level) = thinking {
+            self.thinking_level = Some(level.clone());
+            self.send_all([json!({ "type": "set_thinking_level", "level": level })]);
         }
         self.send_message(message, cx);
     }

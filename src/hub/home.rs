@@ -28,13 +28,16 @@ fn onboarding_marker() -> Option<PathBuf> {
 pub(super) enum HomeMenu {
     Workspace,
     Model,
+    Thinking,
 }
+
+/// pi's thinking levels; `xhigh` and `max` only exist on some models.
+const THINKING_LEVELS: [&str; 5] = ["off", "minimal", "low", "medium", "high"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum OnboardingStep {
     Theme,
     Account,
-    FirstChange,
 }
 
 pub(super) struct HomeState {
@@ -42,6 +45,10 @@ pub(super) struct HomeState {
     /// `None`: a chat without a project.
     pub(super) workspace: Option<PathBuf>,
     pub(super) model: Option<(String, String, String)>,
+    /// `None`: the model's default.
+    pub(super) thinking: Option<String>,
+    pub(super) model_search: Entity<TextInput>,
+    pub(super) focus_search: bool,
     pub(super) menu: Option<(HomeMenu, Point<Pixels>)>,
     pub(super) onboarding: Option<OnboardingStep>,
     pub(super) focus: bool,
@@ -50,10 +57,15 @@ pub(super) struct HomeState {
 impl HomeState {
     pub(super) fn new(cx: &mut Context<HubView>) -> Self {
         let input = cx.new(|cx| TextInput::new("Describe what you want to build", cx));
+        let model_search = cx.new(|cx| TextInput::single_line("Search models", cx));
+        cx.observe(&model_search, |_, _, cx| cx.notify()).detach();
         Self {
             input,
             workspace: None,
             model: None,
+            thinking: None,
+            model_search,
+            focus_search: false,
             menu: None,
             onboarding: onboarding_marker()
                 .is_some_and(|marker| !marker.exists())
@@ -62,12 +74,6 @@ impl HomeState {
         }
     }
 }
-
-const SUGGESTIONS: [&str; 3] = [
-    "Make me a tiny HTML page that says hello, then open it",
-    "Explain what this folder contains",
-    "Write a short README for this project",
-];
 
 impl HubView {
     /// The home composer: what New Session shows.
@@ -111,8 +117,9 @@ impl HubView {
             .model
             .as_ref()
             .map(|(provider, id, _)| (provider.clone(), id.clone()));
+        let thinking = self.home.thinking.clone();
         if let Some(chat) = self.start_chat_with(&workspace, None, true, cx) {
-            chat.update(cx, |chat, cx| chat.send_initial(&text, model, cx));
+            chat.update(cx, |chat, cx| chat.send_initial(&text, model, thinking, cx));
         }
         self.home.input.update(cx, |input, cx| input.clear(cx));
         if self.home.onboarding.is_some() {
@@ -131,9 +138,6 @@ impl HubView {
         let embedded = step == OnboardingStep::Account;
         self.providers
             .update(cx, |providers, cx| providers.set_embedded(embedded, cx));
-        if step == OnboardingStep::FirstChange {
-            self.home.focus = true;
-        }
         cx.notify();
     }
 
@@ -285,7 +289,6 @@ impl HubView {
 
     pub(super) fn render_home(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let first_change = self.home.onboarding == Some(OnboardingStep::FirstChange);
         let workspace_label: SharedString = match &self.home.workspace {
             Some(path) => path
                 .file_name()
@@ -299,6 +302,20 @@ impl HubView {
             None => "Default model".into(),
         };
         let has_text = !self.home.input.read(cx).text().trim().is_empty();
+        // Thinking only matters for models that reason (or the unknown default).
+        let reasons = match &self.home.model {
+            None => true,
+            Some((provider, id, _)) => self
+                .providers
+                .read(cx)
+                .models()
+                .iter()
+                .any(|(p, i, _, reasoning)| p == provider && i == id && *reasoning),
+        };
+        let thinking_label: SharedString = match &self.home.thinking {
+            Some(level) => format!("Thinking: {level}").into(),
+            None => "Thinking".into(),
+        };
 
         let chip = |id: &'static str, icon: IconName, label: SharedString, menu: HomeMenu, cx: &mut Context<Self>| {
             let open = self.home.menu.is_some_and(|(open, _)| open == menu);
@@ -330,6 +347,10 @@ impl HubView {
                         Some((open, _)) if open == menu => None,
                         _ => Some((menu, point(position.x - px(12.), position.y + px(16.)))),
                     };
+                    if menu == HomeMenu::Model && this.home.menu.is_some() {
+                        this.home.model_search.update(cx, |input, cx| input.clear(cx));
+                        this.home.focus_search = true;
+                    }
                     cx.notify();
                 }))
         };
@@ -343,11 +364,7 @@ impl HubView {
                     .text_size(px(26.))
                     .line_height(px(32.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if first_change {
-                        "Make your first change"
-                    } else {
-                        "What should we build?"
-                    }),
+                    .child("What should we build?"),
             );
 
         let send_background = if has_text {
@@ -387,6 +404,9 @@ impl HubView {
                         cx,
                     ))
                     .child(div().flex_1())
+                    .when(reasons, |row| {
+                        row.child(chip("home-thinking", IconName::Compact, thinking_label, HomeMenu::Thinking, cx))
+                    })
                     .child(chip("home-model", IconName::Sparkle, model_label, HomeMenu::Model, cx))
                     .child(
                         div()
@@ -408,45 +428,12 @@ impl HubView {
                     ),
             );
 
-        let mut stack = v_flex()
+        let stack = v_flex()
             .w_full()
             .max_w(px(720.))
             .gap(px(20.))
             .child(headline)
             .child(card);
-        if first_change {
-            stack = stack
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap(px(8.))
-                        .children(SUGGESTIONS.iter().enumerate().map(|(index, text)| {
-                            h_flex()
-                                .id(("suggestion", index))
-                                .px(px(12.))
-                                .py(px(6.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(colors.border_variant)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.ghost_element_hover))
-                                .child(Label::new(*text).size(LabelSize::Small).color(Color::Muted))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.home.input.update(cx, |input, cx| input.set_text(*text, cx));
-                                    this.home.focus = true;
-                                    cx.notify();
-                                }))
-                        })),
-                )
-                .child(
-                    h_flex().justify_center().child(
-                        Button::new("onboarding-skip-first", "Skip, I'll explore on my own")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
-                    ),
-                );
-        }
 
         v_flex()
             .flex_1()
@@ -542,8 +529,26 @@ impl HubView {
                 );
             }
             HomeMenu::Model => {
-                let providers = self.providers.read(cx);
-                let models = providers.models().to_vec();
+                let colors = cx.theme().colors.clone();
+                list = list.child(
+                    h_flex()
+                        .h(px(36.))
+                        .px(px(10.))
+                        .mb(px(4.))
+                        .gap(px(8.))
+                        .rounded(px(10.))
+                        .bg(colors.element_background)
+                        .key_context("HomeModelSearch")
+                        .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                            if let Some((provider, id, name, _)) = this.filtered_models(cx).into_iter().next() {
+                                this.home.model = Some((provider, id, name));
+                                this.home.menu = None;
+                                cx.notify();
+                            }
+                        }))
+                        .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
+                        .child(div().flex_1().child(self.home.model_search.clone())),
+                );
                 list = list.child(
                     item(
                         "home-model-default".into(),
@@ -557,8 +562,9 @@ impl HubView {
                         cx.notify();
                     })),
                 );
+                let providers = self.providers.read(cx);
                 let mut last_provider = String::new();
-                for (provider, id, name) in models {
+                for (provider, id, name, _) in self.filtered_models(cx) {
                     if provider != last_provider {
                         last_provider = provider.clone();
                         list = list.child(
@@ -599,12 +605,46 @@ impl HubView {
                     );
                 }
             }
+            HomeMenu::Thinking => {
+                let default = std::iter::once((None, "Model default".to_string()));
+                let levels = THINKING_LEVELS
+                    .into_iter()
+                    .map(|level| (Some(level.to_string()), level[..1].to_uppercase() + &level[1..]));
+                for (level, label) in default.chain(levels) {
+                    let selected = self.home.thinking == level;
+                    list = list.child(
+                        item(format!("home-thinking-{label}").into(), None, label.into(), selected)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.home.thinking = level.clone();
+                                this.home.menu = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
         }
         Some(
             deferred(anchored().position(position).child(list))
                 .with_priority(1)
                 .into_any_element(),
         )
+    }
+
+    /// Models matching the picker's search, in pi's order.
+    fn filtered_models(&self, cx: &App) -> Vec<(String, String, String, bool)> {
+        let query = self.home.model_search.read(cx).text().trim().to_lowercase();
+        let providers = self.providers.read(cx);
+        providers
+            .models()
+            .iter()
+            .filter(|(provider, id, name, _)| {
+                query.is_empty()
+                    || name.to_lowercase().contains(&query)
+                    || id.to_lowercase().contains(&query)
+                    || providers.provider_name_for(provider).to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect()
     }
 
     // ---- Onboarding --------------------------------------------------------
@@ -614,14 +654,13 @@ impl HubView {
         let index = match step {
             OnboardingStep::Theme => 0,
             OnboardingStep::Account => 1,
-            OnboardingStep::FirstChange => 2,
         };
         let top = h_flex()
             .w_full()
             .px(px(24.))
             .pt(px(16.))
             .child(
-                h_flex().gap(px(6.)).children((0..3).map(|dot| {
+                h_flex().gap(px(6.)).children((0..2).map(|dot| {
                     div()
                         .h(px(6.))
                         .w(px(if dot == index { 22. } else { 6. }))
@@ -636,19 +675,14 @@ impl HubView {
             .child(div().flex_1())
             // Always in view: Next moves on, and on the last step Skip finishes.
             .child(match step {
-                OnboardingStep::FirstChange => Button::new("onboarding-skip", "Skip")
+                OnboardingStep::Account => Button::new("onboarding-skip", "Skip")
                     .style(ButtonStyle::Subtle)
                     .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
-                _ => {
-                    let next = if step == OnboardingStep::Theme {
-                        OnboardingStep::Account
-                    } else {
-                        OnboardingStep::FirstChange
-                    };
-                    Button::new("onboarding-next", "Next")
-                        .style(ButtonStyle::Subtle)
-                        .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(next, cx)))
-                }
+                OnboardingStep::Theme => Button::new("onboarding-next", "Next")
+                    .style(ButtonStyle::Subtle)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.go_to_step(OnboardingStep::Account, cx)
+                    })),
             });
 
         let body: AnyElement = match step {
@@ -740,14 +774,11 @@ impl HubView {
                                     if connected { "Continue" } else { "Skip for now" },
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.go_to_step(OnboardingStep::FirstChange, cx)
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
                             ),
                     )
                     .into_any_element()
             }
-            OnboardingStep::FirstChange => self.render_home(cx),
         };
 
         v_flex()

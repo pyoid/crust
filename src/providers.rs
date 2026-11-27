@@ -59,7 +59,6 @@ pub struct ProviderUsage {
 
 enum Pending {
     List,
-    Models,
     ClaudeCode,
     Usage,
     Login,
@@ -114,8 +113,9 @@ pub struct ProvidersView {
     animation: AnimationTicker,
     _claude_task: Task<()>,
     show_more: bool,
-    /// Models pi can use right now: (provider, id, name).
-    models: Vec<(String, String, String)>,
+    /// Models pi can use right now, extensions' included: (provider, id, name, reasoning).
+    models: Vec<(String, String, String, bool)>,
+    _models_task: Task<()>,
     /// Shown inside onboarding: no page header, usage or endpoint form.
     embedded: bool,
     usage: Vec<ProviderUsage>,
@@ -190,6 +190,7 @@ impl ProvidersView {
             _claude_task: Task::ready(()),
             show_more: false,
             models: Vec::new(),
+            _models_task: Task::ready(()),
             embedded: false,
             usage: Vec::new(),
             usage_loading: false,
@@ -220,7 +221,7 @@ impl ProvidersView {
                         this.bridge = Some(process);
                         this.bridge_error = None;
                         this.request("list", json!({}), Pending::List);
-                        this.request("models", json!({}), Pending::Models);
+                        this.load_models(cx);
                         this.request("claudeCode", json!({}), Pending::ClaudeCode);
                         this.request_usage(cx);
                     });
@@ -250,8 +251,56 @@ impl ProvidersView {
         });
     }
 
-    pub fn models(&self) -> &[(String, String, String)] {
+    pub fn models(&self) -> &[(String, String, String, bool)] {
         &self.models
+    }
+
+    /// Asks a short-lived pi for its models. Unlike pi's SDK runtime, a real
+    /// pi loads installed extensions, so providers like claude-bridge appear.
+    fn load_models(&mut self, cx: &mut Context<Self>) {
+        let Some(executable) = self.executable.clone() else {
+            return;
+        };
+        let mut command = crate::platform::command(&executable);
+        command
+            .args(["--mode", "rpc", "--no-session"])
+            .current_dir(std::env::temp_dir())
+            .env("PATH", pi::path_with_executable_dir(&executable));
+        let Ok((process, mut receiver)) = JsonlProcess::spawn(&mut command) else {
+            return;
+        };
+        if process.send(json!({ "type": "get_available_models" })).is_err() {
+            return;
+        }
+        self._models_task = cx.spawn(async move |this, cx| {
+            // Dropping the process (at the end of this task) stops that pi.
+            let _process = process;
+            while let Some(message) = receiver.next().await {
+                match message {
+                    JsonlMessage::Record(record) if record["command"] == "get_available_models" => {
+                        let models = record["data"]["models"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|model| {
+                                let text = |key: &str| model[key].as_str().unwrap_or_default().to_string();
+                                let name = Some(text("name")).filter(|name| !name.is_empty()).unwrap_or_else(|| text("id"));
+                                (text("provider"), text("id"), name, model["reasoning"].as_bool().unwrap_or(false))
+                            })
+                            .collect();
+                        this.update(cx, |this, cx| {
+                            this.models = models;
+                            cx.emit(ProvidersEvent::ModelsChanged);
+                            cx.notify();
+                        })
+                        .ok();
+                        break;
+                    }
+                    JsonlMessage::Exited { .. } => break,
+                    _ => {}
+                }
+            }
+        });
     }
 
     /// Whether any provider can be used: a sign-in, a key or an environment variable.
@@ -307,7 +356,7 @@ impl ProvidersView {
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.request("list", json!({}), Pending::List);
-        self.request("models", json!({}), Pending::Models);
+        self.load_models(cx);
         self.request("claudeCode", json!({}), Pending::ClaudeCode);
         self.request_usage(cx);
     }
@@ -425,18 +474,6 @@ impl ProvidersView {
                         result["signedIn"].as_bool(),
                         result["email"].as_str().map(str::to_string),
                     ));
-                }
-            }
-            Pending::Models => {
-                if let Some(list) = result.as_array() {
-                    self.models = list
-                        .iter()
-                        .map(|model| {
-                            let text = |key: &str| model[key].as_str().unwrap_or_default().to_string();
-                            (text("provider"), text("id"), text("name"))
-                        })
-                        .collect();
-                    cx.emit(ProvidersEvent::ModelsChanged);
                 }
             }
             Pending::Usage => {
@@ -995,6 +1032,10 @@ impl ProvidersView {
     }
 
     fn provider_name(&self, id: &str) -> String {
+        // An extension's provider: pi's SDK runtime does not list it.
+        if id == "claude-bridge" {
+            return "Claude Code".to_string();
+        }
         self.providers
             .iter()
             .find(|provider| provider.id == id)

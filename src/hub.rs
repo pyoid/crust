@@ -4765,6 +4765,9 @@ impl Render for HubView {
         if self.active_chat.is_none() && std::mem::take(&mut self.home.focus) {
             window.focus(&self.home.input.focus_handle(cx));
         }
+        if std::mem::take(&mut self.home.focus_search) {
+            window.focus(&self.home.model_search.focus_handle(cx));
+        }
         if std::mem::take(&mut self.focus_active_chat) {
             match &self.active_chat {
                 Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
