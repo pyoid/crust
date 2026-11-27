@@ -3,7 +3,17 @@
 # Usage: script\scratch.ps1 [-Reset]
 param([switch]$Reset)
 $root = Join-Path $env:TEMP "windowpane-scratch"
-if ($Reset -and (Test-Path $root)) { Remove-Item -Recurse -Force $root }
+
+# A running app (or a bridge it left behind) keeps files open; stop them first.
+Get-Process windowpane -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+    Where-Object { $_.CommandLine -like "*windowpane-scratch*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 300
+
+if ($Reset -and (Test-Path $root)) {
+    Remove-Item -Recurse -Force $root -ErrorAction Stop
+}
 New-Item -ItemType Directory -Force $root | Out-Null
 $env:HOME = $root
 $env:USERPROFILE = $root

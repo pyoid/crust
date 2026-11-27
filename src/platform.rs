@@ -44,9 +44,36 @@ pub fn start_window_drag(window: &Window) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn start_window_drag(window: &Window) {
     window.start_window_move();
+}
+
+/// gpui 0.2.2's `start_window_move` does nothing on Windows: hand the drag to
+/// the system as if the caption were pressed, which also gives Aero Snap.
+#[cfg(windows)]
+pub fn start_window_drag(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ReleaseCapture() -> i32;
+        fn SendMessageW(window: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const HTCAPTION: usize = 2;
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: plain Win32 calls on gpui's live window handle, from its UI thread.
+    unsafe {
+        ReleaseCapture();
+        SendMessageW(win32.hwnd.get(), WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
 }
 
 /// Tells macOS whether the app looks dark or light, so system-drawn parts

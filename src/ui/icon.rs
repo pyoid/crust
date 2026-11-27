@@ -44,8 +44,6 @@ macro_rules! icons {
 icons! {
     AppWindow => "app_window",
     CirclePlus => "circle_plus",
-    Diagonal => "diagonal",
-    DiagonalUpper => "diagonal_upper",
     FolderPlus => "folder_plus",
     MessageSquare => "message_square",
     Monitor => "monitor",

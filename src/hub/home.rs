@@ -4,6 +4,7 @@
 
 use super::*;
 use gpui::svg;
+use std::sync::Arc;
 
 /// Where chats without a project live. pi needs a folder to run in.
 pub(super) fn chats_directory() -> Option<PathBuf> {
@@ -806,116 +807,26 @@ pub(super) fn theme_tile(
     cx: &mut Context<HubView>,
 ) -> AnyElement {
     let colors = cx.theme().colors.clone();
-    let draw = |theme: &crate::ui::ThemeColors| {
-        h_flex()
-            .flex_1()
-            .h_full()
-            .bg(theme.editor_background)
-            .child(
-                v_flex()
-                    .w(px(44.))
-                    .h_full()
-                    .p(px(6.))
-                    .gap(px(4.))
-                    .bg(theme.panel_background)
-                    .border_r_1()
-                    .border_color(theme.border_variant)
-                    .child(div().h(px(8.)).rounded(px(3.)).bg(theme.border))
-                    .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(theme.border_variant))
-                    .child(div().h(px(4.)).w(px(22.)).rounded_full().bg(theme.text_accent.opacity(0.6))),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(5.))
-                    .child(div().h(px(4.)).w(px(40.)).rounded_full().bg(theme.text_placeholder))
-                    .child(
-                        h_flex()
-                            .h(px(16.))
-                            .w(px(64.))
-                            .pr(px(2.))
-                            .justify_end()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.elevated_surface_background)
-                            .child(div().size(px(10.)).rounded_full().bg(theme.text_accent)),
-                    ),
-            )
+    // Every preview is one SVG drawn from the theme's colors, so Device
+    // default is literally the Light and Dark previews with a real clip path.
+    let svg_text = match &preview {
+        TilePreview::System => preview_svg(
+            &crate::ui::Theme::windowpane(false).colors,
+            Some(&crate::ui::Theme::windowpane(true).colors),
+        ),
+        TilePreview::Colors(theme) => preview_svg(theme, None),
     };
-    const WIDTH: f32 = 182.;
-    const HEIGHT: f32 = 104.;
+    let image = Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Svg,
+        svg_text.into_bytes(),
+    ));
     let picture = div()
-        .relative()
-        .flex()
-        .w(px(WIDTH))
-        .h(px(HEIGHT))
+        .w(px(182.))
+        .h(px(104.))
         .rounded(px(12.))
-        .overflow_hidden()
         .border_1()
-        .border_color(colors.border_variant);
-    let picture = match preview {
-        TilePreview::System => {
-            let light = crate::ui::Theme::windowpane(false).colors;
-            let dark = crate::ui::Theme::windowpane(true).colors;
-            // Light window, then the dark theme over the lower-right half as one
-            // anti-aliased triangle, with the dark composer drawn on top.
-            // No solid background: anything under the dark half would show as a
-            // light fringe where the rounded clip anti-aliases.
-            picture
-                .child(
-                    svg()
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .path(IconName::DiagonalUpper.path())
-                        .text_color(light.editor_background),
-                )
-                .child(
-                    v_flex()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(px(44.))
-                        .h(px(70.))
-                        .p(px(6.))
-                        .gap(px(4.))
-                        .bg(light.panel_background)
-                        .border_r_1()
-                        .border_color(light.border_variant)
-                        .child(div().h(px(8.)).rounded(px(3.)).bg(light.border))
-                        .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(light.border_variant))
-                        .child(div().h(px(4.)).w(px(22.)).rounded_full().bg(light.text_accent.opacity(0.6))),
-                )
-                .child(
-                    svg()
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .path(IconName::Diagonal.path())
-                        .text_color(dark.editor_background),
-                )
-                .child(
-                    h_flex()
-                        .absolute()
-                        .left(px(96.))
-                        .top(px(68.))
-                        .h(px(16.))
-                        .w(px(64.))
-                        .pr(px(2.))
-                        .justify_end()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(dark.border)
-                        .bg(dark.elevated_surface_background)
-                        .child(div().size(px(10.)).rounded_full().bg(dark.text_accent)),
-                )
-        }
-        TilePreview::Colors(theme) => picture.child(draw(&theme)),
-    };
+        .border_color(colors.border_variant)
+        .child(gpui::img(image).size_full());
     let setting = value.to_string();
     v_flex()
         .id(ElementId::Name(format!("theme-tile:{value}").into()))
@@ -956,6 +867,96 @@ pub(super) fn theme_tile(
         .into_any_element()
 }
 
+
+/// Preview size in points; the SVG is declared 4x larger so gpui, which
+/// rasterizes SVG images at their declared size, draws it crisp when scaled.
+const PREVIEW_W: f32 = 180.;
+const PREVIEW_H: f32 = 102.;
+
+fn svg_color(color: gpui::Hsla) -> String {
+    let rgba = gpui::Rgba::from(color);
+    let byte = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+    // gpui 0.2.2 uploads SVG image pixels as BGRA: red and blue go in swapped.
+    format!(
+        "fill=\"#{:02x}{:02x}{:02x}\" fill-opacity=\"{:.3}\"",
+        byte(rgba.b),
+        byte(rgba.g),
+        byte(rgba.r),
+        rgba.a
+    )
+}
+
+/// The miniature window: sidebar, a heading line and the composer pill.
+fn preview_body(theme: &crate::ui::ThemeColors) -> String {
+    let (w, h) = (PREVIEW_W, PREVIEW_H);
+    let sidebar = 44.;
+    let center = sidebar + (w - sidebar) / 2.;
+    let top = (h - 25.) / 2.;
+    format!(
+        concat!(
+            "<rect width=\"{w}\" height=\"{h}\" {bg}/>",
+            "<rect width=\"{sb}\" height=\"{h}\" {panel}/>",
+            "<rect x=\"{sb}\" width=\"1\" height=\"{h}\" {divider}/>",
+            "<rect x=\"6\" y=\"6\" width=\"32\" height=\"8\" rx=\"3\" {block}/>",
+            "<rect x=\"6\" y=\"18\" width=\"28\" height=\"4\" rx=\"2\" {line}/>",
+            "<rect x=\"6\" y=\"26\" width=\"22\" height=\"4\" rx=\"2\" {accent_soft}/>",
+            "<rect x=\"{lx}\" y=\"{ly}\" width=\"40\" height=\"4\" rx=\"2\" {heading}/>",
+            "<rect x=\"{px}\" y=\"{py}\" width=\"63\" height=\"15\" rx=\"6\" {pill} stroke=\"{stroke}\" stroke-opacity=\"{stroke_a:.3}\" stroke-width=\"1\"/>",
+            "<circle cx=\"{dx}\" cy=\"{dy}\" r=\"5\" {accent}/>",
+        ),
+        w = w,
+        h = h,
+        sb = sidebar,
+        bg = svg_color(theme.editor_background),
+        panel = svg_color(theme.panel_background),
+        divider = svg_color(theme.border_variant),
+        block = svg_color(theme.border),
+        line = svg_color(theme.border_variant),
+        accent_soft = svg_color(theme.text_accent.opacity(0.6)),
+        lx = center - 20.,
+        ly = top,
+        heading = svg_color(theme.text_placeholder),
+        px = center - 32. + 0.5,
+        py = top + 9.5,
+        pill = svg_color(theme.elevated_surface_background),
+        stroke = {
+            let rgba = gpui::Rgba::from(theme.border);
+            let byte = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+            format!("#{:02x}{:02x}{:02x}", byte(rgba.b), byte(rgba.g), byte(rgba.r))
+        },
+        stroke_a = gpui::Rgba::from(theme.border).a,
+        dx = center + 32. - 7.,
+        dy = top + 17.,
+        accent = svg_color(theme.text_accent),
+    )
+}
+
+/// One theme's preview, or two split by a "/" when `dark` is given.
+fn preview_svg(light: &crate::ui::ThemeColors, dark: Option<&crate::ui::ThemeColors>) -> String {
+    let (w, h) = (PREVIEW_W, PREVIEW_H);
+    let mut body = format!("<g clip-path=\"url(#round)\">{}", preview_body(light));
+    if let Some(dark) = dark {
+        body.push_str(&format!(
+            "<g clip-path=\"url(#half)\">{}</g><line x1=\"0\" y1=\"{h}\" x2=\"{w}\" y2=\"0\" stroke=\"#8a8f98\" stroke-opacity=\"0.6\" stroke-width=\"1\"/>",
+            preview_body(dark)
+        ));
+    }
+    body.push_str("</g>");
+    format!(
+        concat!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{sw}\" height=\"{sh}\" viewBox=\"0 0 {w} {h}\">",
+            "<defs><clipPath id=\"round\"><rect width=\"{w}\" height=\"{h}\" rx=\"11\"/></clipPath>",
+            "<clipPath id=\"half\"><polygon points=\"{w},0 {w},{h} 0,{h}\"/></clipPath></defs>",
+            "{body}</svg>"
+        ),
+        sw = w * 4.,
+        sh = h * 4.,
+        w = w,
+        h = h,
+        body = body,
+    )
+}
+
 /// Built-in and user themes as tiles, for Settings.
 pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
     let current = Settings::get(cx).theme.clone();
@@ -983,6 +984,16 @@ pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_are_valid_svg() {
+        let light = crate::ui::Theme::windowpane(false).colors;
+        let dark = crate::ui::Theme::windowpane(true).colors;
+        for text in [preview_svg(&light, None), preview_svg(&light, Some(&dark))] {
+            assert!(text.starts_with("<svg") && text.ends_with("</svg>"));
+            assert_eq!(text.matches("<g").count(), text.matches("</g>").count());
+        }
+    }
 
     #[test]
     fn chats_directory_is_recognised_however_it_is_spelled() {
