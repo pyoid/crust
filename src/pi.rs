@@ -492,6 +492,8 @@ mod tests {
         assert_eq!(Version::find_in("no version"), None);
     }
 
+    // PATH uses ':' here; Windows joins with ';' (std::env::join_paths).
+    #[cfg(unix)]
     #[test]
     fn node_directory_goes_after_the_inherited_path() {
         let path = child_path(
@@ -502,6 +504,8 @@ mod tests {
         assert_eq!(path, OsString::from("/pi/bin:/usr/bin:/bin:/mise/node/bin"));
     }
 
+    // PATH uses ':' here; Windows joins with ';' (std::env::join_paths).
+    #[cfg(unix)]
     #[test]
     fn node_directory_already_on_the_path_keeps_its_place() {
         let path = child_path(
@@ -512,6 +516,8 @@ mod tests {
         assert_eq!(path, OsString::from("/pi/bin:/pyenv/shims:/usr/bin"));
     }
 
+    // PATH uses ':' here; Windows joins with ';' (std::env::join_paths).
+    #[cfg(unix)]
     #[test]
     fn path_without_a_remembered_node_is_unchanged() {
         let path = child_path(Path::new("/pi/bin/pi"), Some(OsStr::new("/usr/bin")), None);

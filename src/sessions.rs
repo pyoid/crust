@@ -350,8 +350,9 @@ mod tests {
         let mut file = File::create(&session).expect("session file");
         writeln!(
             file,
-            r#"{{"type":"session","version":3,"id":"x","cwd":"{}"}}"#,
-            workspace.display()
+            // JSON-encoded: Windows paths carry backslashes.
+            r#"{{"type":"session","version":3,"id":"x","cwd":{}}}"#,
+            serde_json::Value::from(workspace.display().to_string())
         )
         .expect("write");
         writeln!(file, r#"{{"type":"message","id":"a","message":{{"role":"user","content":"  \nFirst question\nsecond line"}}}}"#).expect("write");

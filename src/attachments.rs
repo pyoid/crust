@@ -100,11 +100,22 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
 /// Absolute paths of existing image files mentioned in `text`, in order.
 /// Paths may contain spaces, so every `/` that starts a word is tried
 /// against every image extension that follows it.
+/// Where the next absolute path may begin: `/` (Unix) or a drive like `C:\`
+/// or `C:/` (Windows).
+fn next_path_start(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    (from..bytes.len()).find(|&index| {
+        bytes[index] == b'/'
+            || (bytes[index].is_ascii_alphabetic()
+                && bytes.get(index + 1) == Some(&b':')
+                && matches!(bytes.get(index + 2), Some(b'\\') | Some(b'/')))
+    })
+}
+
 pub fn image_paths_in(text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut search_from = 0;
-    while let Some(relative) = text[search_from..].find('/') {
-        let start = search_from + relative;
+    while let Some(start) = next_path_start(text, search_from) {
         search_from = start + 1;
         let starts_word = text[..start]
             .chars()
