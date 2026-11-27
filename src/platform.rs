@@ -445,3 +445,29 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     }
     command
 }
+
+/// Starts the system's dictation in the focused text field. On Windows that
+/// is voice typing (Win+H), which types into any focused text input.
+#[cfg(windows)]
+pub fn start_dictation() -> bool {
+    unsafe extern "system" {
+        fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+    }
+    const VK_LWIN: u8 = 0x5B;
+    const KEY_H: u8 = 0x48;
+    const KEYEVENTF_KEYUP: u32 = 0x2;
+    // SAFETY: synthesizes Win+H key presses; no memory is shared.
+    unsafe {
+        keybd_event(VK_LWIN, 0, 0, 0);
+        keybd_event(KEY_H, 0, 0, 0);
+        keybd_event(KEY_H, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0);
+    }
+    true
+}
+
+/// No system dictation shortcut to trigger here.
+#[cfg(not(windows))]
+pub fn start_dictation() -> bool {
+    false
+}

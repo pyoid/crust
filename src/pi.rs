@@ -370,6 +370,10 @@ pub fn spawn_pi(
     if let Some(bridge) = bridge_extension() {
         command.arg("--extension").arg(bridge);
     }
+    // Experience modes, permissions, plan, goal, tasks and subagents.
+    if let Some(agent) = agent_extension() {
+        command.arg("--extension").arg(agent);
+    }
     // Tools that plugins ship for the agent, e.g. one whose calls a plugin draws.
     for extension in extensions {
         command.arg("--extension").arg(extension);
@@ -381,7 +385,9 @@ pub fn spawn_pi(
         .current_dir(workspace)
         .env("PATH", path_with_executable_dir(&installation.executable))
         // Where the bridge's `windowpane_theme` tool writes new themes.
-        .env("WINDOWPANE_THEMES_DIR", crate::settings::themes_directory());
+        .env("WINDOWPANE_THEMES_DIR", crate::settings::themes_directory())
+        // The agent plugin reads modes from here, and may edit it.
+        .env("WINDOWPANE_SETTINGS", crate::settings::path());
     JsonlProcess::spawn(&mut command)
 }
 
@@ -393,22 +399,36 @@ pub fn spawn_pi(
 pub fn bridge_extension() -> Option<&'static Path> {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        const SOURCE: &str = include_str!("../extensions/pi-gpui-bridge.ts");
         let dir = crate::sessions::app_data_directory()?.join("extensions");
-        let path = dir.join("pi-gpui-bridge.ts");
         // Left over from when the app was called Pi GPU UI.
         let _ = std::fs::remove_file(dir.join("pi-gpu-ui-bridge.ts"));
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(SOURCE) {
-            let written =
-                std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, SOURCE));
-            if let Err(error) = written {
-                eprintln!("windowpane: could not write the bridge extension: {error}");
-                return None;
-            }
-        }
-        Some(path)
+        write_extension("pi-gpui-bridge.ts", include_str!("../extensions/pi-gpui-bridge.ts"))
     })
     .as_deref()
+}
+
+/// The Windowpane agent plugin (`extensions/windowpane-agent.ts`), written
+/// next to the bridge the same way.
+pub fn agent_extension() -> Option<&'static Path> {
+    static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        write_extension("windowpane-agent.ts", include_str!("../extensions/windowpane-agent.ts"))
+    })
+    .as_deref()
+}
+
+/// Writes an embedded extension to the app's data directory when it changed.
+fn write_extension(name: &str, source: &str) -> Option<PathBuf> {
+    let dir = crate::sessions::app_data_directory()?.join("extensions");
+    let path = dir.join(name);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(source) {
+        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, source));
+        if let Err(error) = written {
+            eprintln!("windowpane: could not write {name}: {error}");
+            return None;
+        }
+    }
+    Some(path)
 }
 
 /// Names a session that is not open: starts pi on it just long enough to send

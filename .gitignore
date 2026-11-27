@@ -5,3 +5,4 @@
 .private/
 dist/
 design-reference/
+plugins/*/state.json

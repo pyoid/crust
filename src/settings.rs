@@ -44,6 +44,19 @@ const DEFAULT_FILE: &str = r#"// Windowpane settings.
   // back to Menlo.
   "buffer_font_family": "JetBrains Mono NL",
   "buffer_font_size": 12,
+
+  // What Windowpane adds to pi: "classic" (pi as it ships), "everyday" (plan
+  // mode, /goal and a pinned task list) or "agentic" (everyday plus subagents).
+  "pi_experience": "classic",
+
+  // How much of a run the chat shows: "everything", "balanced" or "essentials".
+  "verbosity": "balanced",
+
+  // When pi asks before a tool runs: "full" (never), "auto" (a model decides),
+  // "edits" (edits run, commands ask), "ask" (all changes ask) or "plan" (read only).
+  "permission_mode": "full",
+  // Model for auto mode as "provider/model"; empty uses the session's model.
+  "auto_model": "",
 }
 "#;
 
@@ -54,6 +67,14 @@ pub struct Settings {
     pub agent_font_size: f32,
     pub buffer_font_family: SharedString,
     pub buffer_font_size: f32,
+    /// "classic", "everyday" or "agentic": what the agent plugin adds to pi.
+    pub pi_experience: String,
+    /// "everything", "balanced" or "essentials": how much of a run the chat shows.
+    pub verbosity: String,
+    /// "full", "auto", "edits", "ask" or "plan": when pi asks before a tool runs.
+    pub permission_mode: String,
+    /// "provider/model" that judges tool calls in auto mode; empty: the session's model.
+    pub auto_model: String,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -67,6 +88,10 @@ impl Default for Settings {
             agent_font_size: 14.,
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
+            pi_experience: "classic".into(),
+            verbosity: "balanced".into(),
+            permission_mode: "full".into(),
+            auto_model: String::new(),
             plugin_values: serde_json::Map::new(),
         }
     }
@@ -107,6 +132,10 @@ impl Settings {
             agent_font_size: size("agent_font_size", defaults.agent_font_size),
             buffer_font_family: text("buffer_font_family", defaults.buffer_font_family),
             buffer_font_size: size("buffer_font_size", defaults.buffer_font_size),
+            pi_experience: choice(value, "pi_experience", &["classic", "everyday", "agentic"], defaults.pi_experience),
+            verbosity: choice(value, "verbosity", &["everything", "balanced", "essentials"], defaults.verbosity),
+            permission_mode: choice(value, "permission_mode", &["full", "auto", "edits", "ask", "plan"], defaults.permission_mode),
+            auto_model: value["auto_model"].as_str().unwrap_or_default().trim().to_string(),
             plugin_values: value
                 .as_object()
                 .into_iter()
@@ -125,6 +154,15 @@ impl Settings {
     pub fn buffer_line_height(&self) -> f32 {
         (self.buffer_font_size * 1.618).round()
     }
+}
+
+/// One of `allowed`, or the default.
+fn choice(value: &Value, key: &str, allowed: &[&str], fallback: String) -> String {
+    value[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| allowed.contains(text))
+        .map_or(fallback, str::to_string)
 }
 
 /// The settings file and its watcher.
@@ -404,6 +442,16 @@ fn parse(text: &str) -> Result<Settings, String> {
 /// remaining characters are kept (comments become spaces), so parse errors
 /// point at the right line.
 pub fn strip_jsonc(text: &str) -> String {
+    // Windows editors (and PowerShell) often save UTF-8 with a byte order
+    // mark. Blank its three bytes rather than drop them, so positions hold.
+    let blanked;
+    let text = match text.strip_prefix('\u{feff}') {
+        Some(rest) => {
+            blanked = format!("   {rest}");
+            blanked.as_str()
+        }
+        None => text,
+    };
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -586,6 +634,18 @@ mod tests {
     #[test]
     fn default_file_parses_to_defaults() {
         assert_eq!(parse(DEFAULT_FILE), Ok(Settings::default()));
+    }
+
+    #[test]
+    fn byte_order_mark_is_ignored() {
+        let with_bom = format!("\u{feff}{DEFAULT_FILE}");
+        assert_eq!(parse(&with_bom), Ok(Settings::default()));
+        // Edits land in the right place, BOM and all.
+        let updated = set_top_level_value(&with_bom, "verbosity", &json!("essentials"));
+        assert!(updated.starts_with('\u{feff}'));
+        assert_eq!(parse(&updated).unwrap().verbosity, "essentials");
+        let added = set_top_level_value(&with_bom, "auto_model", &json!("a/b"));
+        assert_eq!(parse(&added).unwrap().auto_model, "a/b");
     }
 
     #[test]

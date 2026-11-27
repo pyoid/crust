@@ -1,5 +1,6 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
+mod controls;
 mod dialog;
 mod log_viewer;
 mod overlays;
@@ -70,6 +71,7 @@ actions!(
         DialogCancel,
         ReleasePluginView,
         PromptCancel,
+        CyclePermission,
     ]
 );
 
@@ -95,6 +97,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Submit, Some(text_input::KEY_CONTEXT)),
         KeyBinding::new("escape", CancelRun, Some(KEY_CONTEXT)),
+        // Claude Code's convention: Shift+Tab steps through permission modes.
+        KeyBinding::new("shift-tab", CyclePermission, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-m"),
             ToggleModelPicker,
@@ -418,6 +422,12 @@ pub struct ChatView {
     navigating: Option<(String, Option<String>)>,
     usage_stats: Option<usage::Stats>,
     usage_extra: Option<usage::Extra>,
+    /// The permission menu under its chip is open.
+    permission_menu: bool,
+    /// The agent plugin's task list and goal, pinned above the composer.
+    tasks: Vec<controls::Task>,
+    goal: String,
+    tasks_open: bool,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     usage_open: bool,
@@ -551,6 +561,10 @@ impl ChatView {
             navigating: None,
             usage_stats: None,
             usage_extra: None,
+            permission_menu: false,
+            tasks: Vec::new(),
+            goal: String::new(),
+            tasks_open: true,
             compaction_reserve: None,
             usage_open: false,
             usage_closed_at: None,
@@ -1682,7 +1696,7 @@ impl ChatView {
     }
 
     /// ⌘⇧C and the composer button: `/compact` without instructions.
-    fn compact(&mut self, _: &Compact, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn compact(&mut self, _: &Compact, _: &mut Window, cx: &mut Context<Self>) {
         if !self.can_compact() {
             return;
         }
@@ -2336,6 +2350,16 @@ impl ChatView {
                     self.usage_extra = Some(extra);
                 }
             }
+            "setStatus" if record["statusKey"] == controls::TODOS_KEY => {
+                self.tasks = controls::parse_tasks(record["statusText"].as_str().unwrap_or_default());
+                // Open while work is under way; folds away once all is done.
+                self.tasks_open = !self.tasks.iter().all(|task| task.status == "completed");
+                cx.notify();
+            }
+            "setStatus" if record["statusKey"] == controls::GOAL_KEY => {
+                self.goal = record["statusText"].as_str().unwrap_or_default().trim().to_string();
+                cx.notify();
+            }
             // The bridge named the session after its first prompt.
             "setStatus" if record["statusKey"] == "pi-gpui:title" => {
                 if let Some(title) = record["statusText"].as_str().filter(|t| !t.is_empty()) {
@@ -2502,7 +2526,16 @@ impl ChatView {
             _ => None,
         };
 
-        let default_open = details_expanded(cx);
+        // Verbosity: everything opens all details; essentials shows only the
+        // conversation, with tools and thinking out of the way.
+        let verbosity = crate::settings::Settings::get(cx).verbosity.clone();
+        let essentials = verbosity == "essentials";
+        let default_open = details_expanded(cx) || verbosity == "everything";
+        // The task list is pinned above the composer; its calls would only repeat it.
+        let pinned_tool = matches!(row, Row::Tool { name, status, .. } if name == "todo_write" && *status != ToolStatus::Failed);
+        if pinned_tool || (essentials && matches!(row, Row::Tool { status, .. } if *status != ToolStatus::Failed)) {
+            return div().into_any_element();
+        }
         let key = |part: &str| SharedString::from(format!("{index}:{part}"));
 
         let content = match row {
@@ -2567,7 +2600,7 @@ impl ChatView {
                 let thinking_live = *streaming && text.is_empty();
                 v_flex()
                     .gap(px(8.))
-                    .when(!thoughts.is_empty(), |this| {
+                    .when(!thoughts.is_empty() && !essentials, |this| {
                         this.child(self.render_thoughts(
                             index,
                             &thoughts,
@@ -3382,6 +3415,7 @@ impl ChatView {
                     .max_w(px(CONTENT_MAX_WIDTH))
                     .gap(px(6.))
                     .child(activity_line)
+                    .children(self.render_pinned(cx))
                     .child(
                         v_flex()
                             .relative()
@@ -3426,29 +3460,14 @@ impl ChatView {
                                     .gap(px(8.))
                                     .px(px(12.))
                                     .pb(px(10.))
-                                    .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .gap(px(2.))
-                                            .child(self.render_model_chip(cx))
-                                            .children(self.render_usage_ring(cx))
-                                            .child(
-                                                IconButton::new("compact", IconName::Compact)
-                                                    .icon_size(IconSize::Small)
-                                                    .disabled(!self.can_compact())
-                                                    .loading(self.compacting)
-                                                    .tooltip(Tooltip::with_keys(
-                                                        "Compact context",
-                                                        "⌘⇧C",
-                                                    ))
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.compact(&Compact, window, cx)
-                                                        },
-                                                    )),
-                                            ),
-                                    )
+                                    // Claude's order: attach and voice on the left;
+                                    // context, permissions and model by the send button.
+                                    .child(self.render_attach_button(cx))
+                                    .children(self.render_voice_button(cx))
+                                    .child(div().flex_1())
+                                    .children(self.render_usage_ring(cx))
+                                    .child(self.render_permission_chip(cx))
+                                    .child(self.render_model_chip(cx))
                                     .child(actions),
                             ),
                     ),
@@ -3573,6 +3592,7 @@ impl Render for ChatView {
             }))
             .on_action(cx.listener(Self::toggle_tree_action))
             .on_action(cx.listener(Self::compact))
+            .on_action(cx.listener(Self::cycle_permission))
             .on_action(cx.listener(Self::tree_up))
             .on_action(cx.listener(Self::tree_down))
             .on_action(cx.listener(Self::tree_first))

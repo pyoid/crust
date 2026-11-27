@@ -62,6 +62,7 @@ actions!(
     ]
 );
 
+mod experience;
 mod home;
 mod palette;
 mod search;
@@ -4020,6 +4021,23 @@ impl HubView {
                     .py(px(28.))
                     .child(header)
                     .children(error_banner)
+                    // Top of Settings: what pi is, how much you see, when it asks.
+                    .child(group("Pi experience".into()))
+                    .child(
+                        Label::new("What Windowpane adds to pi. pi can change this too, if you ask.")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(div().pt(px(12.)).child(self.render_experience_cards(cx)))
+                    .child(div().pt(px(16.)).pb(px(4.)).child(Label::new("Verbosity")))
+                    .child(self.render_verbosity_picker(cx))
+                    .child(div().pt(px(16.)).child(Label::new("Auto mode model")))
+                    .child(
+                        Label::new("Judges each tool call in auto mode: safe steps run, risky ones ask you. Shift+Tab in a chat changes the permission mode.")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(div().pt(px(8.)).child(self.render_auto_model_picker(cx)))
                     .child(group("Appearance".into()))
                     .child(
                         v_flex()

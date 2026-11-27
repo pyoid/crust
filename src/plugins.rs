@@ -1220,10 +1220,36 @@ fn plugin_directories() -> Vec<PathBuf> {
             share.is_dir().then_some(share)
         }
     });
-    directories.push(
-        bundled.unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/plugins"))),
-    );
+    let repository = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/plugins"));
+    directories.push(match bundled {
+        Some(bundled) => bundled,
+        // Run from a build: the repository's folder.
+        None if repository.is_dir() => repository,
+        // A standalone binary (the Windows release): built-ins are embedded.
+        None => match embedded_plugins() {
+            Some(embedded) => embedded,
+            None => repository,
+        },
+    });
     directories
+}
+
+/// Built-in plugins compiled into the binary, written to the app's data
+/// folder when they change. Files a plugin writes there (its state) stay.
+fn embedded_plugins() -> Option<PathBuf> {
+    const FILES: &[(&str, &str)] = &[
+        ("gateways/plugin.json", include_str!("../plugins/gateways/plugin.json")),
+        ("gateways/gateway.mjs", include_str!("../plugins/gateways/gateway.mjs")),
+    ];
+    let root = sessions::app_data_directory()?.join("builtin-plugins");
+    for (name, source) in FILES {
+        let path = root.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(*source) {
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            std::fs::write(&path, source).ok()?;
+        }
+    }
+    Some(root)
 }
 
 struct ParsedManifest {

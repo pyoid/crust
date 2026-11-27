@@ -1,0 +1,292 @@
+//! Composer controls in Claude's order (attach and voice on the left; usage,
+//! permissions and model on the right) and the pinned goal and task list the
+//! agent plugin publishes.
+
+use gpui::{AnyElement, Context, Corner, Focusable, MouseButton, Window, anchored, deferred, div, px};
+use serde_json::json;
+
+use super::{ChatView, CyclePermission};
+use crate::settings::{self, Settings};
+use crate::ui::prelude::*;
+
+pub(super) const TODOS_KEY: &str = "windowpane:todos";
+pub(super) const GOAL_KEY: &str = "windowpane:goal";
+
+/// (setting value, label, what it does, icon).
+const MODES: [(&str, &str, &str, IconName); 5] = [
+    ("ask", "Ask before changes", "pi asks before it edits a file or runs a command", IconName::ShieldCheck),
+    ("edits", "Accept edits", "File edits run, commands ask first", IconName::Pencil),
+    ("auto", "Auto", "A model approves safe steps and asks about risky ones", IconName::Sparkle),
+    ("plan", "Plan", "pi reads and plans, and changes nothing", IconName::Map),
+    ("full", "Full access", "Everything runs without asking, like plain pi", IconName::Zap),
+];
+
+/// Plan mode comes with the everyday and agentic experiences.
+fn available_modes(cx: &gpui::App) -> Vec<&'static (&'static str, &'static str, &'static str, IconName)> {
+    let classic = Settings::get(cx).pi_experience == "classic";
+    MODES.iter().filter(|(value, ..)| !(classic && *value == "plan")).collect()
+}
+
+/// A task from the plugin's `todo_write`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Task {
+    pub content: String,
+    pub status: String,
+}
+
+pub(super) fn parse_tasks(text: &str) -> Vec<Task> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|task| {
+            Some(Task {
+                content: task["content"].as_str()?.to_string(),
+                status: task["status"].as_str().unwrap_or("pending").to_string(),
+            })
+        })
+        .collect()
+}
+
+impl ChatView {
+    pub(super) fn cycle_permission(&mut self, _: &CyclePermission, _: &mut Window, cx: &mut Context<Self>) {
+        let current = Settings::get(cx).permission_mode.clone();
+        let modes = available_modes(cx);
+        let index = modes.iter().position(|(value, ..)| *value == current).unwrap_or(0);
+        let next = modes[(index + 1) % modes.len()].0;
+        settings::set(cx, "permission_mode", json!(next));
+        cx.notify();
+    }
+
+    pub(super) fn render_attach_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        IconButton::new("attach", IconName::Plus)
+            .icon_size(IconSize::Medium)
+            .tooltip(Tooltip::text("Attach files"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: None,
+                });
+                let composer = this.composer.clone();
+                let focus = composer.read(cx).focus_handle(cx);
+                window.focus(&focus);
+                cx.spawn(async move |_, cx| {
+                    if let Ok(Ok(Some(paths))) = paths.await {
+                        composer
+                            .update(cx, |composer, cx| composer.attach_paths(&paths, cx))
+                            .ok();
+                    }
+                })
+                .detach();
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn render_voice_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        cfg!(windows).then(|| {
+            IconButton::new("voice", IconName::Microphone)
+                .icon_size(IconSize::Medium)
+                .tooltip(Tooltip::with_keys("Dictate", "Win+H"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    // Voice typing writes into whatever has focus: the composer.
+                    window.focus(&this.composer.read(cx).focus_handle(cx));
+                    crate::platform::start_dictation();
+                }))
+                .into_any_element()
+        })
+    }
+
+    pub(super) fn render_permission_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let current = Settings::get(cx).permission_mode.clone();
+        let (_, label, _, icon) = MODES.iter().find(|(value, ..)| *value == current).unwrap_or(&MODES[4]);
+        let chip = h_flex()
+            .id("permission-chip")
+            .h(px(32.))
+            .px(px(10.))
+            .gap(px(6.))
+            .rounded_full()
+            .cursor_pointer()
+            .when(self.permission_menu, |this| this.bg(colors.element_active))
+            .hover(|style| style.bg(colors.element_hover))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.permission_menu = !this.permission_menu;
+                cx.notify();
+            }))
+            .tooltip(Tooltip::with_keys("Permissions", "Shift+Tab"))
+            .child(Icon::new(*icon).size(IconSize::Small).color(if current == "full" {
+                Color::Muted
+            } else {
+                Color::Accent
+            }))
+            .child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label));
+
+        let menu = self.permission_menu.then(|| {
+            let mut list = v_flex()
+                .id("permission-menu")
+                .w(px(400.))
+                .p(px(6.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.elevated_surface_background)
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.permission_menu = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(4.))
+                        .pb(px(6.))
+                        .child(Label::new("When pi may act on its own").size(LabelSize::Small).color(Color::Muted)),
+                );
+            for (value, label, detail, icon) in available_modes(cx) {
+                let selected = *value == current;
+                let value = *value;
+                list = list.child(
+                    h_flex()
+                        .id(value)
+                        .items_start()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(10.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .when(selected, |this| this.bg(colors.element_active))
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            settings::set(cx, "permission_mode", json!(value));
+                            this.permission_menu = false;
+                            cx.notify();
+                        }))
+                        .child(div().pt(px(2.)).child(Icon::new(*icon).size(IconSize::Small)))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .gap(px(2.))
+                                .child(Label::new(*label))
+                                .child(Label::new(*detail).size(LabelSize::Small).color(Color::Muted)),
+                        )
+                        .when(selected, |this| this.child(Icon::new(IconName::Check).size(IconSize::Small))),
+                );
+            }
+            let auto_model = Settings::get(cx).auto_model.clone();
+            list.child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.border_variant)).child(
+                div().px(px(10.)).pb(px(4.)).child(
+                    Label::new(if auto_model.is_empty() {
+                        "Auto uses this chat's model. Pick another in Settings.".to_string()
+                    } else {
+                        format!("Auto uses {auto_model}. Change it in Settings.")
+                    })
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                ),
+            )
+        });
+
+        div()
+            .relative()
+            .child(chip)
+            .when_some(menu, |this, menu| {
+                this.child(
+                    // Opens up and to the left: the chip sits near the window's right edge.
+                    div().absolute().top_0().right_0().child(
+                        deferred(
+                            anchored()
+                                .anchor(Corner::BottomRight)
+                                .snap_to_window_with_margin(px(8.))
+                                .child(div().pb(px(6.)).child(menu)),
+                        )
+                        .with_priority(1),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The goal and task list, pinned above the composer while there are any.
+    pub(super) fn render_pinned(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.tasks.is_empty() && self.goal.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let done = self.tasks.iter().filter(|task| task.status == "completed").count();
+        let all_done = !self.tasks.is_empty() && done == self.tasks.len();
+        let open = self.tasks_open;
+        let mut card = v_flex()
+            .w_full()
+            .px(px(14.))
+            .py(px(10.))
+            .gap(px(6.))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background);
+        if !self.goal.is_empty() {
+            card = card.child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(Icon::new(IconName::Target).size(IconSize::Small).color(Color::Accent))
+                    .child(Label::new("Goal").size(LabelSize::Small).color(Color::Muted))
+                    .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small))),
+            );
+        }
+        if !self.tasks.is_empty() {
+            card = card.child(
+                h_flex()
+                    .id("tasks-header")
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tasks_open = !this.tasks_open;
+                        cx.notify();
+                    }))
+                    .child(Icon::new(IconName::ListChecks).size(IconSize::Small).color(if all_done {
+                        Color::Success
+                    } else {
+                        Color::Muted
+                    }))
+                    .child(div().flex_1().child(Label::new("Tasks").size(LabelSize::Small).color(Color::Muted)))
+                    .child(Label::new(format!("{done} of {}", self.tasks.len())).size(LabelSize::Small).color(Color::Muted))
+                    .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(Color::Muted)),
+            );
+            if open {
+                for task in &self.tasks {
+                    let (icon, color, text_color) = match task.status.as_str() {
+                        "completed" => (IconName::Check, Color::Success, Color::Muted),
+                        "in_progress" => (IconName::LoadCircle, Color::Accent, Color::Default),
+                        _ => (IconName::Dash, Color::Placeholder, Color::Muted),
+                    };
+                    card = card.child(
+                        h_flex()
+                            .gap(px(8.))
+                            .pl(px(2.))
+                            .child(Icon::new(icon).size(IconSize::Small).color(color))
+                            .child(Label::new(task.content.clone()).size(LabelSize::Small).color(text_color)),
+                    );
+                }
+            }
+        }
+        Some(card.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tasks_parse_and_skip_bad_items() {
+        let tasks = parse_tasks(r#"[{"content":"Read","status":"completed"},{"status":"pending"},{"content":"Write"}]"#);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[1].status, "pending");
+        assert!(parse_tasks("").is_empty());
+    }
+}

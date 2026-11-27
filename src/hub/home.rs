@@ -52,7 +52,25 @@ const THINKING_LEVELS: [(&str, &str); 5] = [
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum OnboardingStep {
     Theme,
+    Experience,
     Account,
+    Gateways,
+}
+
+impl OnboardingStep {
+    const ALL: [OnboardingStep; 4] = [Self::Theme, Self::Experience, Self::Account, Self::Gateways];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|step| *step == self).unwrap_or(0)
+    }
+
+    fn next(self) -> Option<Self> {
+        Self::ALL.get(self.index() + 1).copied()
+    }
+
+    fn previous(self) -> Option<Self> {
+        self.index().checked_sub(1).map(|index| Self::ALL[index])
+    }
 }
 
 pub(super) struct HomeState {
@@ -532,8 +550,8 @@ impl HubView {
             let caption = format!("{name} · {}", sessions::relative_age(summary.modified));
             h_flex()
                 .id(ElementId::Path(summary.path.as_path().into()))
-                .flex_basis(gpui::relative(0.48))
-                .flex_grow()
+                // Two per row; an odd last card keeps the same width.
+                .w(gpui::relative(0.49))
                 .min_w(px(240.))
                 .h(px(72.))
                 .px(px(16.))
@@ -813,16 +831,14 @@ impl HubView {
 
     pub(super) fn render_onboarding(&self, step: OnboardingStep, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let index = match step {
-            OnboardingStep::Theme => 0,
-            OnboardingStep::Account => 1,
-        };
+        let index = step.index();
+        let steps = OnboardingStep::ALL.len();
         let top = h_flex()
             .w_full()
             .px(px(24.))
             .pt(px(16.))
             .child(
-                h_flex().gap(px(6.)).children((0..2).map(|dot| {
+                h_flex().gap(px(6.)).children((0..steps).map(|dot| {
                     div()
                         .h(px(6.))
                         .w(px(if dot == index { 22. } else { 6. }))
@@ -836,16 +852,24 @@ impl HubView {
             )
             .child(div().flex_1())
             // Always in view: Next moves on, and on the last step Skip finishes.
-            .child(match step {
-                OnboardingStep::Account => Button::new("onboarding-skip", "Skip")
+            .child(match step.next() {
+                None => Button::new("onboarding-skip", "Skip")
                     .style(ButtonStyle::Subtle)
                     .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
-                OnboardingStep::Theme => Button::new("onboarding-next", "Next")
+                Some(next) => Button::new("onboarding-next", "Next")
                     .style(ButtonStyle::Subtle)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.go_to_step(OnboardingStep::Account, cx)
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(next, cx))),
             });
+        let back = |id: &'static str, cx: &mut Context<Self>| {
+            let previous = step.previous();
+            Button::new(id, "Back")
+                .style(ButtonStyle::Subtle)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(previous) = previous {
+                        this.go_to_step(previous, cx)
+                    }
+                }))
+        };
 
         let body: AnyElement = match step {
             OnboardingStep::Theme => {
@@ -888,10 +912,75 @@ impl HubView {
                             })),
                     )
                     .child(primary_button("onboarding-next-theme", "Continue", cx).on_click(
-                        cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Account, cx)),
+                        cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Experience, cx)),
                     ))
                     .into_any_element()
             }
+            OnboardingStep::Experience => v_flex()
+                .w_full()
+                .max_w(px(960.))
+                .gap(px(24.))
+                .items_center()
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(title("Pick your pi"))
+                        .child(
+                            Label::new("How much Windowpane adds to pi. Switch any time in Settings, with Ctrl+K, or just ask pi.")
+                                .color(Color::Muted),
+                        ),
+                )
+                .child(self.render_experience_cards(cx))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(8.))
+                        .child(Label::new("How much of each run to show").color(Color::Muted))
+                        .child(self.render_verbosity_picker(cx)),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(10.))
+                        .child(back("onboarding-back-experience", cx))
+                        .child(primary_button("onboarding-next-experience", "Continue", cx).on_click(
+                            cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Account, cx)),
+                        )),
+                )
+                .into_any_element(),
+            OnboardingStep::Gateways => v_flex()
+                .w_full()
+                .max_w(px(860.))
+                .gap(px(24.))
+                .items_center()
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(title("Talk to pi from anywhere"))
+                        .child(
+                            Label::new("Optional. Connect a chat app and message pi from your phone. Each conversation is a session here, and only people you allow get an answer.")
+                                .color(Color::Muted),
+                        ),
+                )
+                .child(self.render_gateway_cards(cx))
+                .child(
+                    h_flex()
+                        .gap(px(10.))
+                        .child(back("onboarding-back-gateways", cx))
+                        .child(
+                            Button::new("onboarding-gateways-setup", "Set up in Settings")
+                                .style(ButtonStyle::Outlined)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.finish_onboarding(cx);
+                                    this.open_settings(&super::OpenSettings, window, cx);
+                                })),
+                        )
+                        .child(primary_button("onboarding-finish", "Finish", cx).on_click(
+                            cx.listener(|this, _, _, cx| this.finish_onboarding(cx)),
+                        )),
+                )
+                .into_any_element(),
             OnboardingStep::Account => {
                 let connected = self.providers.read(cx).has_connection();
                 v_flex()
@@ -923,20 +1012,16 @@ impl HubView {
                         h_flex()
                             .gap(px(10.))
                             .pb(px(20.))
-                            .child(
-                                Button::new("onboarding-back", "Back")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.go_to_step(OnboardingStep::Theme, cx)
-                                    })),
-                            )
+                            .child(back("onboarding-back", cx))
                             .child(
                                 primary_button(
                                     "onboarding-next-account",
                                     if connected { "Continue" } else { "Skip for now" },
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.go_to_step(OnboardingStep::Gateways, cx)
+                                })),
                             ),
                     )
                     .into_any_element()
@@ -953,7 +1038,7 @@ impl HubView {
                     .min_h(px(0.))
                     .w_full()
                     .items_center()
-                    .when(step == OnboardingStep::Theme, |this| this.justify_center())
+                    .when(step != OnboardingStep::Account, |this| this.justify_center())
                     .pt(px(if step == OnboardingStep::Account { 24. } else { 0. }))
                     .px(px(24.))
                     .child(body),

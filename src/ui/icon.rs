@@ -133,6 +133,9 @@ icons! {
     Map => "map",
     Layers => "layers",
     Command => "command",
+    LogoTelegram => "logo_telegram",
+    LogoDiscord => "logo_discord",
+    LogoSlack => "logo_slack",
 }
 
 impl IconName {
