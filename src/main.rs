@@ -15,6 +15,7 @@ mod pi;
 mod pi_updates;
 mod platform;
 mod plugins;
+mod providers;
 mod selectable;
 mod session_links;
 mod session_search;

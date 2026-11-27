@@ -20,6 +20,16 @@ Or build it yourself with Rust and the MSVC build tools: `cargo build --release`
 - No single-instance handoff, and no self-update (there is nothing to update to). Grab new builds from Releases.
 - Keyboard shortcuts in the docs below say `⌘`; on Windows that is `Ctrl` where gpui maps it.
 
+### Providers and usage (Windowpane only)
+
+Open **⋯ → Providers and Usage**, or click the chip at the bottom of the sidebar.
+
+- Sign in with ChatGPT Plus/Pro, GitHub Copilot, Kimi, xAI, Meta, OpenRouter and other subscriptions through pi's own login. The app drives pi's `/login` flows, so pi in the terminal sees the same sign-in.
+- Add or replace an API key for any of pi's 40+ providers.
+- Add any OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, vLLM, gateways). The app lists its models and writes them to pi's `models.json`.
+- Plan usage for ChatGPT/Codex, Copilot and OpenRouter, with meters, reset countdowns and a pace marker, read every few minutes without spending quota. The ChatGPT and Copilot usage endpoints are undocumented and may change.
+- Claude Pro/Max sign-in is not offered. Anthropic does not allow third-party apps to sign in with Claude.ai accounts, so use an Anthropic API key.
+
 Everything below is the upstream README.
 
 ---

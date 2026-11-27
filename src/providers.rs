@@ -1,0 +1,1486 @@
+//! Providers page: sign in with a subscription, add API keys and
+//! OpenAI-compatible endpoints, and see plan usage. Everything goes through
+//! pi's own auth (`extensions/pi-auth-bridge.mjs` drives pi's ModelRuntime),
+//! so the terminal and the app share one `auth.json`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    SharedString, Task, Window, div, px, relative,
+};
+use serde_json::{Value, json};
+
+use crate::jsonl::{JsonlMessage, JsonlProcess};
+use crate::pi::{self, Installation};
+use crate::text_input::TextInput;
+use crate::ui::prelude::*;
+
+/// How often plan usage is read again while the app runs.
+const USAGE_EVERY_MINUTES: u32 = 5;
+
+pub enum ProvidersEvent {
+    Close,
+}
+
+#[derive(Clone, Debug)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    api_key: bool,
+    oauth: Option<(String, bool)>,
+    configured: bool,
+    source: Option<String>,
+    stored: Option<String>,
+    models: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct UsageWindow {
+    pub label: SharedString,
+    window_minutes: Option<u64>,
+    pub used_percent: f32,
+    resets_at: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProviderUsage {
+    pub provider: String,
+    plan: Option<String>,
+    pub windows: Vec<UsageWindow>,
+    credits: Option<(f64, Option<f64>)>,
+    error: Option<String>,
+}
+
+enum Pending {
+    List,
+    Usage,
+    Login,
+    Logout(String),
+    SetKey(String),
+    AddEndpoint,
+}
+
+struct LoginState {
+    id: u64,
+    provider: String,
+    title: String,
+    progress: Option<String>,
+    info: Option<String>,
+    auth_url: Option<String>,
+    device: Option<(String, String)>,
+    prompt: Option<Value>,
+    input: Entity<TextInput>,
+    error: Option<String>,
+}
+
+pub struct ProvidersView {
+    focus_handle: FocusHandle,
+    executable: Option<PathBuf>,
+    bridge: Option<JsonlProcess>,
+    bridge_error: Option<String>,
+    _pump: Task<()>,
+    _ticker: Task<()>,
+    next_id: u64,
+    pending: HashMap<u64, Pending>,
+    providers: Vec<Provider>,
+    loaded: bool,
+    usage: Vec<ProviderUsage>,
+    usage_loading: bool,
+    login: Option<LoginState>,
+    focus_input: bool,
+    key_editor: Option<(String, Entity<TextInput>)>,
+    filter: Entity<TextInput>,
+    endpoint_id: Entity<TextInput>,
+    endpoint_url: Entity<TextInput>,
+    endpoint_key: Entity<TextInput>,
+    endpoint_busy: bool,
+    notice: Option<(String, Color)>,
+}
+
+impl EventEmitter<ProvidersEvent> for ProvidersView {}
+
+impl Focusable for ProvidersView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ProvidersView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let field = |placeholder: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| TextInput::single_line(placeholder, cx))
+        };
+        let endpoint_key = field("API key (optional)", cx);
+        endpoint_key.update(cx, |input, cx| input.set_masked(true, cx));
+        let filter = field("Filter providers", cx);
+        cx.observe(&filter, |_, _, cx| cx.notify()).detach();
+        // A minute tick keeps countdowns fresh and re-reads usage now and then.
+        let ticker = cx.spawn(async move |this, cx| {
+            let mut minute = 0u32;
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                minute += 1;
+                let refresh = minute % USAGE_EVERY_MINUTES == 0;
+                if this
+                    .update(cx, |this, cx| {
+                        if refresh {
+                            this.request_usage(cx);
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Self {
+            focus_handle: cx.focus_handle(),
+            executable: None,
+            bridge: None,
+            bridge_error: None,
+            _pump: Task::ready(()),
+            _ticker: ticker,
+            next_id: 1,
+            pending: HashMap::new(),
+            providers: Vec::new(),
+            loaded: false,
+            usage: Vec::new(),
+            usage_loading: false,
+            login: None,
+            focus_input: false,
+            key_editor: None,
+            filter,
+            endpoint_id: field("ID, e.g. ollama", cx),
+            endpoint_url: field("Base URL, e.g. http://localhost:11434/v1", cx),
+            endpoint_key,
+            endpoint_busy: false,
+            notice: None,
+        }
+    }
+
+    /// Starts the bridge for this pi, once. Cheap to call on every render.
+    pub fn ensure_started(&mut self, installation: &Installation, cx: &mut Context<Self>) {
+        if self.executable.as_deref() == Some(installation.executable.as_path()) {
+            return;
+        }
+        self.executable = Some(installation.executable.clone());
+        let executable = installation.executable.clone();
+        let spawn = cx.background_spawn(async move { spawn_bridge(&executable) });
+        self._pump = cx.spawn(async move |this, cx| {
+            let receiver = match spawn.await {
+                Ok((process, receiver)) => {
+                    let started = this.update(cx, |this, cx| {
+                        this.bridge = Some(process);
+                        this.bridge_error = None;
+                        this.request("list", json!({}), Pending::List);
+                        this.request_usage(cx);
+                    });
+                    if started.is_err() {
+                        return;
+                    }
+                    receiver
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.bridge_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            let mut receiver = receiver;
+            while let Some(message) = receiver.next().await {
+                if this
+                    .update(cx, |this, cx| this.apply(message, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The fullest usage window across providers, for the sidebar chip.
+    pub fn headline(&self) -> Option<(SharedString, f32)> {
+        self.usage
+            .iter()
+            .flat_map(|usage| {
+                usage
+                    .windows
+                    .iter()
+                    .map(move |window| (short_name(&usage.provider), window.used_percent))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    fn request(&mut self, method: &str, mut params: Value, pending: Pending) -> Option<u64> {
+        let bridge = self.bridge.as_ref()?;
+        let id = self.next_id;
+        self.next_id += 1;
+        params["id"] = json!(id);
+        params["method"] = json!(method);
+        if bridge.send(params).is_err() {
+            return None;
+        }
+        self.pending.insert(id, pending);
+        Some(id)
+    }
+
+    pub fn request_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage_loading {
+            return;
+        }
+        if self.request("usage", json!({}), Pending::Usage).is_some() {
+            self.usage_loading = true;
+            cx.notify();
+        }
+    }
+
+    fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.request("list", json!({}), Pending::List);
+        self.request_usage(cx);
+    }
+
+    fn apply(&mut self, message: JsonlMessage, cx: &mut Context<Self>) {
+        match message {
+            JsonlMessage::Record(record) => {
+                if let Some(event) = record["event"].as_str() {
+                    self.apply_event(event, &record, cx);
+                } else if let Some(id) = record["id"].as_u64() {
+                    let error = record["error"].as_str().map(str::to_string);
+                    if let Some(pending) = self.pending.remove(&id) {
+                        self.apply_reply(id, pending, &record["result"], error, cx);
+                    }
+                }
+            }
+            JsonlMessage::Malformed(_) => {}
+            JsonlMessage::Exited { stderr_tail, .. } => {
+                self.bridge = None;
+                self.pending.clear();
+                self.usage_loading = false;
+                self.login = None;
+                // Let `ensure_started` try again on the next render.
+                self.executable = None;
+                if self.bridge_error.is_none() {
+                    let tail = stderr_tail.trim();
+                    self.bridge_error = Some(if tail.is_empty() {
+                        "The provider bridge stopped.".to_string()
+                    } else {
+                        tail.lines().last().unwrap_or(tail).to_string()
+                    });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_event(&mut self, event: &str, record: &Value, cx: &mut Context<Self>) {
+        if event == "fatal" {
+            self.bridge_error = record["error"].as_str().map(str::to_string);
+            return;
+        }
+        let Some(login) = self
+            .login
+            .as_mut()
+            .filter(|login| Some(login.id) == record["login"].as_u64())
+        else {
+            return;
+        };
+        match (event, record["type"].as_str().unwrap_or_default()) {
+            ("auth", "auth_url") => {
+                let url = record["url"].as_str().unwrap_or_default().to_string();
+                // Open it right away, like `/login` in the terminal does.
+                if url.starts_with("https://") {
+                    cx.open_url(&url);
+                }
+                login.auth_url = Some(url);
+                login.progress = Some("Waiting for you to finish in the browser".to_string());
+            }
+            ("auth", "device_code") => {
+                login.device = Some((
+                    record["userCode"].as_str().unwrap_or_default().to_string(),
+                    record["verificationUri"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                ));
+                login.progress = Some("Waiting for you to enter the code".to_string());
+            }
+            ("auth", "progress") => {
+                login.progress = record["message"].as_str().map(str::to_string);
+            }
+            ("auth", "info") => {
+                login.info = record["message"].as_str().map(str::to_string);
+            }
+            ("prompt", kind) => {
+                let input = login.input.clone();
+                let masked = kind == "secret";
+                let placeholder = record["placeholder"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                input.update(cx, |input, cx| {
+                    input.clear(cx);
+                    input.set_masked(masked, cx);
+                    input.set_placeholder(placeholder, cx);
+                });
+                login.prompt = Some(record.clone());
+                self.focus_input = kind != "select";
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_reply(
+        &mut self,
+        id: u64,
+        pending: Pending,
+        result: &Value,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        match pending {
+            Pending::List => {
+                if let Some(list) = result.as_array() {
+                    self.providers = list.iter().map(parse_provider).collect();
+                    self.loaded = true;
+                }
+            }
+            Pending::Usage => {
+                self.usage_loading = false;
+                if let Some(map) = result.as_object() {
+                    let mut usage: Vec<ProviderUsage> = map
+                        .iter()
+                        .map(|(provider, value)| parse_usage(provider, value))
+                        .collect();
+                    usage.sort_by(|a, b| a.provider.cmp(&b.provider));
+                    self.usage = usage;
+                }
+            }
+            Pending::Login => {
+                let Some(login) = self.login.as_mut().filter(|login| login.id == id) else {
+                    return;
+                };
+                match error {
+                    Some(error) if error.contains("abort") || error.contains("cancelled") => {
+                        self.login = None;
+                    }
+                    Some(error) => {
+                        login.error = Some(error);
+                        login.prompt = None;
+                        login.progress = None;
+                    }
+                    None => {
+                        self.notice = Some((format!("Signed in to {}", login.title), Color::Success));
+                        self.login = None;
+                        self.refresh_all(cx);
+                    }
+                }
+            }
+            Pending::Logout(name) => {
+                self.notice = Some(match error {
+                    Some(error) => (error, Color::Error),
+                    None => (format!("Signed out of {name}"), Color::Muted),
+                });
+                self.refresh_all(cx);
+            }
+            Pending::SetKey(name) => {
+                self.notice = Some(match error {
+                    Some(error) => (error, Color::Error),
+                    None => {
+                        self.key_editor = None;
+                        (format!("Saved the {name} key"), Color::Success)
+                    }
+                });
+                self.refresh_all(cx);
+            }
+            Pending::AddEndpoint => {
+                self.endpoint_busy = false;
+                self.notice = Some(match error {
+                    Some(error) => (error, Color::Error),
+                    None => {
+                        for input in [&self.endpoint_id, &self.endpoint_url, &self.endpoint_key] {
+                            input.update(cx, |input, cx| input.clear(cx));
+                        }
+                        (
+                            format!(
+                                "Added {} models. pi picks them up in new sessions.",
+                                result["models"].as_u64().unwrap_or_default()
+                            ),
+                            Color::Success,
+                        )
+                    }
+                });
+                self.refresh_all(cx);
+            }
+        }
+    }
+
+    fn start_login(&mut self, provider: &Provider, cx: &mut Context<Self>) {
+        self.cancel_login(cx);
+        let title = provider
+            .oauth
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_else(|| provider.name.clone());
+        let input = cx.new(|cx| TextInput::single_line("", cx));
+        let Some(id) = self.request(
+            "login",
+            json!({ "provider": provider.id, "type": "oauth" }),
+            Pending::Login,
+        ) else {
+            self.notice = Some(("The provider bridge is not running.".into(), Color::Error));
+            return;
+        };
+        self.login = Some(LoginState {
+            id,
+            provider: provider.id.clone(),
+            title,
+            progress: Some("Starting".to_string()),
+            info: None,
+            auth_url: None,
+            device: None,
+            prompt: None,
+            input,
+            error: None,
+        });
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn cancel_login(&mut self, cx: &mut Context<Self>) {
+        if let (Some(login), Some(bridge)) = (self.login.take(), self.bridge.as_ref()) {
+            bridge
+                .send(json!({ "method": "cancel", "login": login.id }))
+                .ok();
+        }
+        cx.notify();
+    }
+
+    fn answer(&mut self, value: String, cx: &mut Context<Self>) {
+        let Some(login) = self.login.as_mut() else {
+            return;
+        };
+        let Some(prompt) = login.prompt.take() else {
+            return;
+        };
+        login.progress = Some("Working".to_string());
+        if let Some(bridge) = &self.bridge {
+            bridge
+                .send(json!({ "method": "answer", "promptId": prompt["promptId"], "value": value }))
+                .ok();
+        }
+        cx.notify();
+    }
+
+    fn submit_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(login) = &self.login else {
+            return;
+        };
+        let text = login.input.read(cx).text().to_string();
+        self.answer(text, cx);
+    }
+
+    fn save_key(&mut self, cx: &mut Context<Self>) {
+        let Some((provider, input)) = &self.key_editor else {
+            return;
+        };
+        let key = input.read(cx).text().trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        let name = self.provider_name(provider);
+        let provider = provider.clone();
+        self.request(
+            "setKey",
+            json!({ "provider": provider, "key": key }),
+            Pending::SetKey(name),
+        );
+        cx.notify();
+    }
+
+    fn add_endpoint(&mut self, cx: &mut Context<Self>) {
+        let id = self.endpoint_id.read(cx).text().trim().to_lowercase();
+        let url = self.endpoint_url.read(cx).text().trim().to_string();
+        let key = self.endpoint_key.read(cx).text().trim().to_string();
+        if id.is_empty() || url.is_empty() {
+            self.notice = Some(("An endpoint needs an ID and a base URL.".into(), Color::Warning));
+            cx.notify();
+            return;
+        }
+        if self
+            .request(
+                "addEndpoint",
+                json!({ "provider": id, "baseUrl": url, "key": key }),
+                Pending::AddEndpoint,
+            )
+            .is_some()
+        {
+            self.endpoint_busy = true;
+        }
+        cx.notify();
+    }
+
+    fn provider_name(&self, id: &str) -> String {
+        self.providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .map(|provider| provider.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    // ---- Rendering --------------------------------------------------------
+
+    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .gap(px(12.))
+            .items_start()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .line_height(px(32.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Providers"),
+                    )
+                    .child(
+                        Label::new(
+                            "Sign in with a subscription, add API keys or your own endpoint. This uses pi's own login, so the terminal and the app stay in sync.",
+                        )
+                        .color(Color::Muted),
+                    ),
+            )
+            .child(
+                IconButton::new("providers-refresh", IconName::Refresh)
+                    .loading(self.usage_loading)
+                    .tooltip(Tooltip::text("Refresh"))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
+            )
+            .child(
+                IconButton::new("providers-close", IconName::Close)
+                    .tooltip(Tooltip::text("Close"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ProvidersEvent::Close))),
+            )
+            .into_any_element()
+    }
+
+    fn section(&self, title: &str, hint: Option<&str>, cx: &App) -> gpui::Div {
+        let colors = &cx.theme().colors;
+        v_flex()
+            .gap(px(12.))
+            .pt(px(32.))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_baseline()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                            .child(title.to_string()),
+                    )
+                    .children(hint.map(|hint| {
+                        Label::new(hint.to_string())
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder)
+                    })),
+            )
+    }
+
+    fn card(&self, cx: &App) -> gpui::Div {
+        let colors = &cx.theme().colors;
+        v_flex()
+            .p(px(18.))
+            .gap(px(14.))
+            .rounded(px(16.))
+            .bg(colors.panel_background)
+            .border_1()
+            .border_color(colors.border_variant)
+    }
+
+    fn render_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.usage.is_empty() {
+            return None;
+        }
+        let now = now_ms();
+        let cards = self.usage.iter().map(|usage| {
+            let mut card = self
+                .card(cx)
+                .flex_basis(relative(0.48))
+                .min_w(px(280.))
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(Icon::new(IconName::Gauge).size(IconSize::Small).color(Color::Muted))
+                        .child(
+                            Label::new(short_name(&usage.provider))
+                                .weight(FontWeight::SEMIBOLD),
+                        )
+                        .children(usage.plan.as_ref().map(|plan| pill(plan, cx)))
+                        .child(div().flex_1())
+                        .children(dashboard_url(&usage.provider).map(|url| {
+                            IconButton::new(
+                                SharedString::from(format!("usage-open-{}", usage.provider)),
+                                IconName::Globe,
+                            )
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text("Open the usage page"))
+                            .on_click(move |_, _, cx| cx.open_url(url))
+                        })),
+                );
+            for window in &usage.windows {
+                card = card.child(meter(window, now, cx));
+            }
+            if let Some((used, limit)) = usage.credits {
+                let text = match limit {
+                    Some(limit) => format!("${used:.2} of ${limit:.2} spent"),
+                    None => format!("${used:.2} spent, no limit on this key"),
+                };
+                card = card.child(Label::new(text).size(LabelSize::Small).color(Color::Muted));
+            }
+            if let Some(error) = &usage.error {
+                card = card.child(
+                    Label::new(format!("Could not read usage. {error}"))
+                        .size(LabelSize::Small)
+                        .color(Color::Warning),
+                );
+            }
+            card.into_any_element()
+        });
+        Some(
+            self.section("Usage", Some("read every few minutes, never spends quota"), cx)
+                .child(h_flex().flex_wrap().items_start().gap(px(12.)).children(cards))
+                .into_any_element(),
+        )
+    }
+
+    fn render_subscriptions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let mut subscriptions: Vec<&Provider> = self
+            .providers
+            .iter()
+            .filter(|provider| provider.oauth.is_some())
+            .collect();
+        subscriptions.sort_by_key(|provider| {
+            (
+                !provider.oauth.as_ref().is_some_and(|(_, sub)| *sub),
+                provider.stored.as_deref() != Some("oauth"),
+                provider.name.clone(),
+            )
+        });
+        let cards = subscriptions.into_iter().map(|provider| {
+            let (title, _) = provider.oauth.clone().unwrap_or_default();
+            let (heading, plan) = split_plan(&title);
+            let signed_in = provider.stored.as_deref() == Some("oauth");
+            let active = self
+                .login
+                .as_ref()
+                .filter(|login| login.provider == provider.id);
+            let id = provider.id.clone();
+            let action: AnyElement = if active.is_some() {
+                Button::new(SharedString::from(format!("cancel-{id}")), "Cancel")
+                    .style(ButtonStyle::Outlined)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_login(cx)))
+                    .into_any_element()
+            } else if signed_in {
+                let name = title.clone();
+                Button::new(SharedString::from(format!("logout-{id}")), "Sign out")
+                    .style(ButtonStyle::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.request(
+                            "logout",
+                            json!({ "provider": id }),
+                            Pending::Logout(name.clone()),
+                        );
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                let provider = provider.clone();
+                Button::new(SharedString::from(format!("login-{id}")), "Sign in")
+                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                    .on_click(cx.listener(move |this, _, _, cx| this.start_login(&provider, cx)))
+                    .into_any_element()
+            };
+            let status = if signed_in {
+                h_flex()
+                    .gap(px(6.))
+                    .child(Indicator::dot(Color::Success))
+                    .child(Label::new("Signed in").size(LabelSize::Small).color(Color::Muted))
+            } else {
+                h_flex().child(
+                    Label::new(match &plan {
+                        Some(plan) => plan.clone(),
+                        None => format!("{} models", provider.models),
+                    })
+                    .size(LabelSize::Small)
+                    .color(Color::Placeholder),
+                )
+            };
+            let mut card = self
+                .card(cx)
+                .flex_basis(relative(0.31))
+                .min_w(px(240.))
+                .when(active.is_some(), |card| card.w_full().border_color(colors.border_focused))
+                .child(
+                    h_flex()
+                        .gap(px(12.))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(2.))
+                                .child(Label::new(heading).weight(FontWeight::MEDIUM))
+                                .child(status),
+                        )
+                        .child(action),
+                );
+            if let Some(login) = active {
+                card = card.child(self.render_login(login, cx));
+            }
+            card.into_any_element()
+        })
+        .collect::<Vec<_>>();
+        self.section("Subscriptions", Some("sign in once, use it everywhere pi runs"), cx)
+            .child(h_flex().flex_wrap().items_start().gap(px(12.)).children(cards))
+            .child(
+                Label::new(
+                    "Claude Pro and Max are not offered here. Anthropic does not allow third-party apps to sign in with Claude.ai accounts, so use an Anthropic API key below.",
+                )
+                .size(LabelSize::Small)
+                .color(Color::Placeholder),
+            )
+            .into_any_element()
+    }
+
+    fn render_login(&self, login: &LoginState, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let mut sheet = v_flex()
+            .gap(px(12.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(colors.border_variant);
+
+        if let Some(error) = &login.error {
+            return sheet
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(Icon::new(IconName::Warning).size(IconSize::Small).color(Color::Error))
+                        .child(Label::new(error.clone()).size(LabelSize::Small)),
+                )
+                .into_any_element();
+        }
+
+        if let Some((code, uri)) = &login.device {
+            let copy = code.clone();
+            let open = uri.clone();
+            sheet = sheet.child(
+                v_flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .py(px(8.))
+                    .child(Label::new("Enter this code").size(LabelSize::Small).color(Color::Muted))
+                    .child(
+                        div()
+                            .px(px(18.))
+                            .py(px(8.))
+                            .rounded(px(12.))
+                            .bg(colors.element_background)
+                            .font_family("Geist Mono")
+                            .text_size(px(28.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(code.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(
+                                Button::new("device-copy", "Copy code")
+                                    .icon(IconName::Copy)
+                                    .style(ButtonStyle::Outlined)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            copy.clone(),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                Button::new("device-open", "Open sign-in page")
+                                    .icon(IconName::Globe)
+                                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                                    .on_click(move |_, _, cx| cx.open_url(&open)),
+                            ),
+                    ),
+            );
+        }
+
+        if let Some(url) = &login.auth_url {
+            let open = url.clone();
+            let copy = url.clone();
+            sheet = sheet.child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("auth-open", "Open sign-in page again")
+                            .icon(IconName::Globe)
+                            .style(ButtonStyle::Outlined)
+                            .on_click(move |_, _, cx| cx.open_url(&open)),
+                    )
+                    .child(
+                        Button::new("auth-copy", "Copy link")
+                            .icon(IconName::Copy)
+                            .style(ButtonStyle::Subtle)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))
+                            }),
+                    ),
+            );
+        }
+
+        if let Some(info) = &login.info {
+            sheet = sheet.child(Label::new(info.clone()).size(LabelSize::Small).color(Color::Muted));
+        }
+
+        if let Some(prompt) = &login.prompt {
+            let message = prompt["message"].as_str().unwrap_or_default().to_string();
+            sheet = sheet.child(Label::new(message).size(LabelSize::Small));
+            if prompt["type"] == "select" {
+                let options = prompt["options"].as_array().cloned().unwrap_or_default();
+                sheet = sheet.child(v_flex().gap(px(6.)).children(options.into_iter().enumerate().map(
+                    |(index, option)| {
+                        let value = option["id"].as_str().unwrap_or_default().to_string();
+                        let label = option["label"].as_str().unwrap_or_default().to_string();
+                        h_flex()
+                            .id(SharedString::from(format!("login-option-{index}")))
+                            .gap(px(10.))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(colors.border_variant)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.element_hover))
+                            .child(
+                                div()
+                                    .size(px(20.))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(colors.element_background)
+                                    .child(
+                                        Label::new(format!("{}", index + 1))
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Muted),
+                                    ),
+                            )
+                            .child(Label::new(label).size(LabelSize::Small))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer(value.clone(), cx)
+                            }))
+                    },
+                )));
+            } else {
+                sheet = sheet.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            text_field(&login.input, &colors)
+                                .flex_1()
+                                .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                                    this.submit_prompt(cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("prompt-continue", "Continue")
+                                .style(ButtonStyle::Tinted(TintColor::Accent))
+                                .on_click(cx.listener(|this, _, _, cx| this.submit_prompt(cx))),
+                        ),
+                );
+            }
+        } else if let Some(progress) = &login.progress {
+            sheet = sheet.child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(Spinner::new().size(IconSize::XSmall))
+                    .child(LoadingLabel::new(progress.clone()).size(LabelSize::Small)),
+            );
+        }
+        sheet.into_any_element()
+    }
+
+    fn render_api_keys(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let query = self.filter.read(cx).text().to_lowercase();
+        let rows = self
+            .providers
+            .iter()
+            .filter(|provider| provider.api_key)
+            .filter(|provider| {
+                query.is_empty()
+                    || provider.name.to_lowercase().contains(&query)
+                    || provider.id.contains(&query)
+            })
+            .map(|provider| {
+                let id = provider.id.clone();
+                let editing = self
+                    .key_editor
+                    .as_ref()
+                    .filter(|(editing, _)| *editing == provider.id);
+                let has_key = provider.stored.as_deref() == Some("api_key");
+                let status: AnyElement = if has_key {
+                    pill("Key saved", cx)
+                } else if provider.configured {
+                    pill(
+                        &match &provider.source {
+                            Some(source) => format!("From {source}"),
+                            None => "Configured".to_string(),
+                        },
+                        cx,
+                    )
+                } else {
+                    div().into_any_element()
+                };
+                let mut actions = h_flex().gap(px(4.));
+                if editing.is_none() {
+                    let edit_id = id.clone();
+                    actions = actions.child(
+                        Button::new(
+                            SharedString::from(format!("key-{id}")),
+                            if has_key { "Replace" } else { "Add key" },
+                        )
+                        .icon(IconName::Key)
+                        .style(ButtonStyle::Subtle)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let input = cx.new(|cx| {
+                                let mut input = TextInput::single_line("Paste the API key", cx);
+                                input.set_masked(true, cx);
+                                input
+                            });
+                            this.key_editor = Some((edit_id.clone(), input));
+                            this.focus_input = true;
+                            cx.notify();
+                        })),
+                    );
+                }
+                if has_key {
+                    let name = provider.name.clone();
+                    let remove_id = id.clone();
+                    actions = actions.child(
+                        IconButton::new(SharedString::from(format!("key-remove-{id}")), IconName::Trash)
+                            .tooltip(Tooltip::text("Remove the saved key"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.request(
+                                    "logout",
+                                    json!({ "provider": remove_id }),
+                                    Pending::Logout(name.clone()),
+                                );
+                                cx.notify();
+                            })),
+                    );
+                }
+                let mut row = v_flex()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(colors.border_variant)
+                    .child(
+                        h_flex()
+                            .gap(px(10.))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(8.))
+                                    .child(Label::new(provider.name.clone()).truncate())
+                                    .child(
+                                        Label::new(provider.id.clone())
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Placeholder)
+                                            .monospace(),
+                                    ),
+                            )
+                            .child(status)
+                            .child(actions),
+                    );
+                if let Some((_, input)) = editing {
+                    row = row.child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(
+                                text_field(input, &colors)
+                                    .flex_1()
+                                    .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                                        this.save_key(cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("key-save", "Save")
+                                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_key(cx))),
+                            )
+                            .child(
+                                Button::new("key-cancel", "Cancel")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.key_editor = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                }
+                row.into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let empty = rows.is_empty();
+        self.section("API keys", Some("saved in pi's auth.json"), cx)
+            .child(text_field(&self.filter, &colors).max_w(px(320.)))
+            .child(
+                v_flex()
+                    .rounded(px(16.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .bg(colors.panel_background)
+                    .children(rows)
+                    .when(empty, |list| {
+                        list.child(
+                            div().p(px(16.)).child(
+                                Label::new("No provider matches.").color(Color::Muted),
+                            ),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_endpoint(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let presets: [(&str, &str, &str); 3] = [
+            ("Ollama", "ollama", "http://localhost:11434/v1"),
+            ("LM Studio", "lmstudio", "http://localhost:1234/v1"),
+            ("llama.cpp", "llamacpp", "http://localhost:8080/v1"),
+        ];
+        self.section("Custom endpoint", Some("any OpenAI-compatible API"), cx)
+            .child(
+                self.card(cx)
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(Label::new("Presets").size(LabelSize::Small).color(Color::Muted))
+                            .children(presets.into_iter().map(|(label, id, url)| {
+                                Button::new(SharedString::from(format!("preset-{id}")), label)
+                                    .style(ButtonStyle::Outlined)
+                                    .size(ButtonSize::Compact)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.endpoint_id.update(cx, |input, cx| input.set_text(id, cx));
+                                        this.endpoint_url.update(cx, |input, cx| input.set_text(url, cx));
+                                    }))
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(text_field(&self.endpoint_id, &colors).w(px(160.)))
+                            .child(text_field(&self.endpoint_url, &colors).flex_1()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(text_field(&self.endpoint_key, &colors).flex_1())
+                            .child(
+                                Button::new("endpoint-add", "Find models and add")
+                                    .icon(IconName::Plus)
+                                    .loading(self.endpoint_busy)
+                                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_endpoint(cx))),
+                            ),
+                    )
+                    .child(
+                        Label::new("The app lists the endpoint's models and writes them to pi's models.json.")
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for ProvidersView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_input) {
+            let input = self
+                .login
+                .as_ref()
+                .map(|login| login.input.clone())
+                .or_else(|| self.key_editor.as_ref().map(|(_, input)| input.clone()));
+            if let Some(input) = input {
+                window.focus(&input.focus_handle(cx));
+            }
+        }
+        let colors = cx.theme().colors.clone();
+        let body: Vec<AnyElement> = if let Some(error) = &self.bridge_error {
+            vec![
+                self.section("Could not reach pi's login", None, cx)
+                    .child(Label::new(error.clone()).color(Color::Muted))
+                    .into_any_element(),
+            ]
+        } else if !self.loaded {
+            vec![
+                h_flex()
+                    .pt(px(32.))
+                    .gap(px(8.))
+                    .child(Spinner::new().size(IconSize::Small))
+                    .child(LoadingLabel::new("Asking pi for its providers").color(Color::Muted))
+                    .into_any_element(),
+            ]
+        } else {
+            let mut body = Vec::new();
+            body.extend(self.render_usage(cx));
+            body.push(self.render_subscriptions(cx));
+            body.push(self.render_api_keys(cx));
+            body.push(self.render_endpoint(cx));
+            body
+        };
+        div()
+            .id("providers-page")
+            .track_focus(&self.focus_handle)
+            .flex_1()
+            .min_h(px(0.))
+            .size_full()
+            .overflow_y_scroll()
+            .bg(colors.editor_background)
+            .child(
+                v_flex()
+                    .mx_auto()
+                    .w_full()
+                    .max_w(px(920.))
+                    .px(px(32.))
+                    .py(px(32.))
+                    .child(self.render_header(cx))
+                    .children(self.notice.as_ref().map(|(text, color)| {
+                        div().pt(px(16.)).child(
+                            h_flex()
+                                .gap(px(8.))
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(12.))
+                                .bg(colors.element_background)
+                                .child(Indicator::dot(*color))
+                                .child(Label::new(text.clone()).size(LabelSize::Small)),
+                        )
+                    }))
+                    .children(body),
+            )
+    }
+}
+
+// ---- Pieces -------------------------------------------------------------
+
+fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpui::Div {
+    div()
+        .h(px(36.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.editor_background)
+        .child(div().w_full().min_w(px(0.)).child(input.clone()))
+}
+
+fn pill(text: &str, cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    div()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .border_color(colors.border_variant)
+        .child(
+            Label::new(text.to_string())
+                .size(LabelSize::XSmall)
+                .color(Color::Muted),
+        )
+        .into_any_element()
+}
+
+/// Level color: calm until 70 %, then warning, then error.
+fn level(percent: f32, cx: &App) -> Hsla {
+    let colors = &cx.theme().colors;
+    if percent >= 90. {
+        colors.error
+    } else if percent >= 70. {
+        colors.warning
+    } else {
+        colors.text_accent
+    }
+}
+
+/// How far through its window a limit is, 0..1, when that is known.
+fn elapsed_fraction(window: &UsageWindow, now_ms: u64) -> Option<f32> {
+    let length = window.window_minutes? as f64 * 60_000.;
+    let left = window.resets_at?.saturating_sub(now_ms) as f64;
+    (length > 0.).then(|| (1. - left / length).clamp(0., 1.) as f32)
+}
+
+fn meter(window: &UsageWindow, now_ms: u64, cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    let percent = window.used_percent.clamp(0., 100.);
+    let color = level(percent, cx);
+    let pace = elapsed_fraction(window, now_ms);
+    let mut caption = Vec::new();
+    if let Some(resets_at) = window.resets_at {
+        let left = Duration::from_millis(resets_at.saturating_sub(now_ms));
+        caption.push(format!("Resets in {}", format_left(left)));
+    }
+    if let Some(pace) = pace {
+        let delta = percent - pace * 100.;
+        caption.push(if delta.abs() < 5. {
+            "on pace".to_string()
+        } else if delta > 0. {
+            format!("{:.0}% ahead of pace", delta)
+        } else {
+            format!("{:.0}% in reserve", -delta)
+        });
+    }
+    v_flex()
+        .gap(px(6.))
+        .child(
+            h_flex()
+                .items_baseline()
+                .child(Label::new(window.label.clone()).size(LabelSize::Small).color(Color::Muted))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(format!("{percent:.0}%")),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .h(px(8.))
+                .w_full()
+                .rounded_full()
+                .bg(colors.element_background)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(relative(percent / 100.))
+                        .rounded_full()
+                        .bg(color),
+                )
+                // Where even use would be by now.
+                .children(pace.map(|pace| {
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .left(relative(pace))
+                        .w(px(2.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .bg(colors.text_muted)
+                })),
+        )
+        .when(!caption.is_empty(), |this| {
+            this.child(
+                Label::new(caption.join(" · "))
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            )
+        })
+        .into_any_element()
+}
+
+/// "OpenAI (ChatGPT Plus/Pro)" → ("OpenAI", Some("ChatGPT Plus/Pro")).
+fn split_plan(name: &str) -> (String, Option<String>) {
+    match name.strip_suffix(')').and_then(|rest| rest.split_once(" (")) {
+        Some((heading, plan)) => (heading.to_string(), Some(plan.to_string())),
+        None => (name.to_string(), None),
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// "3d 4h", "2h 14m", "9m".
+fn format_left(left: Duration) -> String {
+    let minutes = left.as_secs().div_ceil(60);
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes}m"),
+        (0, _) => format!("{hours}h {minutes}m"),
+        _ => format!("{days}d {hours}h"),
+    }
+}
+
+fn short_name(provider: &str) -> SharedString {
+    match provider {
+        "openai-codex" => "ChatGPT",
+        "github-copilot" => "Copilot",
+        "openrouter" => "OpenRouter",
+        "anthropic" => "Claude",
+        other => other,
+    }
+    .to_string()
+    .into()
+}
+
+fn dashboard_url(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai-codex" => Some("https://chatgpt.com/codex/settings/usage"),
+        "github-copilot" => Some("https://github.com/settings/copilot"),
+        "openrouter" => Some("https://openrouter.ai/activity"),
+        _ => None,
+    }
+}
+
+fn parse_provider(value: &Value) -> Provider {
+    let text = |key: &str| value[key].as_str().map(str::to_string);
+    Provider {
+        id: text("id").unwrap_or_default(),
+        name: text("name").unwrap_or_default(),
+        api_key: value["apiKey"].as_bool().unwrap_or(false),
+        oauth: value["oauth"].as_object().map(|oauth| {
+            (
+                oauth["name"].as_str().unwrap_or_default().to_string(),
+                oauth["subscription"].as_bool().unwrap_or(false),
+            )
+        }),
+        configured: value["configured"].as_bool().unwrap_or(false),
+        source: text("source"),
+        stored: text("stored"),
+        models: value["models"].as_u64().unwrap_or_default(),
+    }
+}
+
+fn parse_usage(provider: &str, value: &Value) -> ProviderUsage {
+    ProviderUsage {
+        provider: provider.to_string(),
+        plan: value["plan"].as_str().map(str::to_string),
+        windows: value["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|window| UsageWindow {
+                label: window["label"].as_str().unwrap_or_default().to_string().into(),
+                window_minutes: window["windowMinutes"].as_u64(),
+                used_percent: window["usedPercent"].as_f64().unwrap_or_default() as f32,
+                resets_at: window["resetsAt"].as_f64().map(|ms| ms as u64),
+            })
+            .collect(),
+        credits: value["credits"]
+            .as_object()
+            .map(|credits| (credits["used"].as_f64().unwrap_or_default(), credits["limit"].as_f64())),
+        error: value["error"].as_str().map(str::to_string),
+    }
+}
+
+/// The installed pi package (where `dist/index.js` lives), found from the
+/// `pi` executable: npm's `pi.cmd` shim on Windows, a symlink to
+/// `dist/cli.js` elsewhere.
+fn pi_package_root(executable: &Path) -> Option<PathBuf> {
+    const PACKAGE: &str = "node_modules/@earendil-works/pi-coding-agent";
+    let resolved = executable.canonicalize().unwrap_or_else(|_| executable.to_path_buf());
+    resolved.ancestors().skip(1).find_map(|directory| {
+        let nested = directory.join(PACKAGE);
+        if nested.join("dist/index.js").is_file() {
+            return Some(nested);
+        }
+        let manifest = std::fs::read_to_string(directory.join("package.json")).ok()?;
+        (manifest.contains("\"@earendil-works/pi-coding-agent\"")
+            && directory.join("dist/index.js").is_file())
+        .then(|| directory.to_path_buf())
+    })
+}
+
+/// Writes the embedded bridge next to the app's data and starts it with node.
+fn spawn_bridge(
+    executable: &Path,
+) -> Result<(JsonlProcess, futures::channel::mpsc::Receiver<JsonlMessage>), String> {
+    const SOURCE: &str = include_str!("../extensions/pi-auth-bridge.mjs");
+    let root = pi_package_root(executable)
+        .ok_or("Could not find pi's package next to the pi command, so its login cannot be used here.")?;
+    let dir = crate::sessions::app_data_directory()
+        .ok_or("No app data folder.")?
+        .join("extensions");
+    let path = dir.join("pi-auth-bridge.mjs");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(SOURCE) {
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, SOURCE))
+            .map_err(|error| format!("Could not write the provider bridge: {error}"))?;
+    }
+    let node = pi::find_executable("node").ok_or("Node.js was not found. pi needs it too.")?;
+    let mut command = std::process::Command::new(&node);
+    command
+        .arg(&path)
+        .arg(&root)
+        .env("PATH", pi::path_with_executable_dir(&node));
+    JsonlProcess::spawn(&mut command).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pace_is_the_elapsed_share_of_the_window() {
+        let window = UsageWindow {
+            label: "5-hour".into(),
+            window_minutes: Some(300),
+            used_percent: 40.,
+            resets_at: Some(1_000_000 + 150 * 60_000),
+        };
+        let pace = elapsed_fraction(&window, 1_000_000).unwrap();
+        assert!((pace - 0.5).abs() < 1e-6);
+        let unknown = UsageWindow { window_minutes: None, ..window };
+        assert!(elapsed_fraction(&unknown, 1_000_000).is_none());
+    }
+
+    #[test]
+    fn usage_parses_bridge_output() {
+        let usage = parse_usage(
+            "openrouter",
+            &json!({ "windows": [{ "label": "Key limit", "usedPercent": 25.0 }], "credits": { "used": 2.5, "limit": 10.0 } }),
+        );
+        assert_eq!(usage.windows.len(), 1);
+        assert_eq!(usage.credits, Some((2.5, Some(10.))));
+    }
+
+    #[test]
+    fn plan_names_split_off_the_brackets() {
+        assert_eq!(split_plan("OpenAI (ChatGPT Plus/Pro)"), ("OpenAI".into(), Some("ChatGPT Plus/Pro".into())));
+        assert_eq!(split_plan("Radius"), ("Radius".into(), None));
+    }
+
+    #[test]
+    fn time_left_reads_naturally() {
+        assert_eq!(format_left(Duration::from_secs(9 * 60)), "9m");
+        assert_eq!(format_left(Duration::from_secs(2 * 3600 + 14 * 60)), "2h 14m");
+        assert_eq!(format_left(Duration::from_secs(3 * 86400 + 4 * 3600)), "3d 4h");
+    }
+}

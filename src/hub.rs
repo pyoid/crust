@@ -23,6 +23,7 @@ use crate::file_tree::{FilesEvent, FilesPanel};
 use crate::pi::{self, Installation};
 use crate::pi_updates;
 use crate::platform;
+use crate::providers::{ProvidersEvent, ProvidersView};
 use crate::plugins::{
     CommandContext, PluginEvent, PluginRegistry, PluginReply, PluginRequest, PluginSetting,
     RunPluginCommand, SettingKind,
@@ -43,6 +44,7 @@ actions!(
         ToggleDetails,
         CancelRename,
         OpenSettings,
+        OpenProviders,
         Minimize,
         Zoom,
         ToggleFullScreen,
@@ -347,6 +349,10 @@ pub struct HubView {
     command_held: bool,
     /// The Settings page replaces the main area while open.
     settings_page: Option<SettingsPage>,
+    /// Sign-ins, keys and plan usage; alive all the time so usage stays fresh.
+    providers: Entity<ProvidersView>,
+    /// The Providers page replaces the main area while open.
+    providers_open: bool,
     /// Session search (⌘⇧F); kept when hidden, so it comes back as it was.
     search: Option<search::SearchPage>,
     /// The search page replaces the main area.
@@ -496,7 +502,17 @@ impl HubView {
             }
         })
         .detach();
+        let providers = cx.new(ProvidersView::new);
+        cx.subscribe(&providers, |this: &mut Self, _, event: &ProvidersEvent, cx| match event {
+            ProvidersEvent::Close => {
+                this.providers_open = false;
+                cx.notify();
+            }
+        })
+        .detach();
         let mut this = Self {
+            providers,
+            providers_open: false,
             workspaces: Vec::new(),
             active_chat: None,
             installation: InstallationState::Checking,
@@ -1576,6 +1592,7 @@ impl HubView {
 
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
         self.settings_page = None;
+        self.providers_open = false;
         self.search_open = false;
         self.active_chat = Some(view);
         self.focus_active_chat = true;
@@ -2181,6 +2198,12 @@ impl HubView {
                 this.open_settings(&OpenSettings, window, cx);
             },
         ));
+        let providers = item("app-menu-providers", "Providers and Usage", None).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.app_menu = None;
+                this.open_providers(&OpenProviders, window, cx);
+            }),
+        );
         let updates = item("app-menu-updates", "Check for Updates", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
@@ -2216,6 +2239,7 @@ impl HubView {
                             cx.notify();
                         }))
                         .child(settings)
+                        .child(providers)
                         .child(updates)
                         .child(about)
                         .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
@@ -3127,7 +3151,7 @@ impl HubView {
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
                 let buttons = self.render_update_buttons(cx);
-                footer.child(
+                footer.child(h_flex().child(self.render_usage_chip(cx))).child(
                     h_flex()
                         .gap(px(6.))
                         .child(self.render_pi_version(installation, untested))
@@ -3390,6 +3414,68 @@ impl HubView {
             .into_any_element()
     }
 
+    fn open_providers(&mut self, _: &OpenProviders, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings_page = None;
+        self.search_open = false;
+        self.providers_open = true;
+        self.providers.update(cx, |providers, cx| providers.request_usage(cx));
+        cx.notify();
+    }
+
+    /// The fullest plan limit, or a plain button when there is none. Opens Providers.
+    fn render_usage_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let chip = h_flex()
+            .id("usage-chip")
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.ghost_element_hover))
+            .when(self.providers_open, |chip| chip.bg(colors.ghost_element_selected))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_providers(&OpenProviders, window, cx)
+            }));
+        match self.providers.read(cx).headline() {
+            Some((name, percent)) => {
+                let color = if percent >= 90. {
+                    colors.error
+                } else if percent >= 70. {
+                    colors.warning
+                } else {
+                    colors.text_accent
+                };
+                chip.tooltip(Tooltip::text(format!("{name} plan usage. Open Providers")))
+                    .child(
+                        div()
+                            .w(px(36.))
+                            .h(px(5.))
+                            .rounded_full()
+                            .bg(colors.element_background)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(gpui::relative(percent.clamp(0., 100.) / 100.))
+                                    .bg(color),
+                            ),
+                    )
+                    .child(
+                        Label::new(format!("{name} {percent:.0}%"))
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .into_any_element()
+            }
+            None => chip
+                .tooltip(Tooltip::text("Providers, keys and usage"))
+                .child(Icon::new(IconName::Key).size(IconSize::XSmall).color(Color::Muted))
+                .child(Label::new("Providers").size(LabelSize::XSmall).color(Color::Muted))
+                .into_any_element(),
+        }
+    }
+
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
         let text_field =
@@ -3401,6 +3487,7 @@ impl HubView {
                 })
             };
         self.search_open = false;
+        self.providers_open = false;
         if self.settings_page.is_none() {
             self.settings_page = Some(SettingsPage {
                 ui_font: text_field(settings.ui_font_family.clone(), ".SystemUIFont", cx),
@@ -4815,8 +4902,19 @@ impl Render for HubView {
         } else {
             None
         };
+        if let InstallationState::Ready(installation) = &self.installation {
+            let installation = installation.clone();
+            self.providers
+                .update(cx, |providers, cx| providers.ensure_started(&installation, cx));
+        }
         let main = if let Some(page) = &self.settings_page {
             self.render_settings_page(page, cx)
+        } else if self.providers_open {
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(AnyView::from(self.providers.clone()))
+                .into_any_element()
         } else if let Some(search_page) = search_page {
             search_page
         } else {
@@ -4845,6 +4943,7 @@ impl Render for HubView {
             .on_action(cx.listener(Self::toggle_details))
             .on_action(cx.listener(Self::select_session))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_providers))
             .on_action(cx.listener(Self::open_session_search))
             .on_action(cx.listener(Self::toggle_left_dock))
             .on_action(cx.listener(Self::toggle_right_dock))
