@@ -189,23 +189,16 @@ impl HubView {
             .child(
                 h_flex()
                     .id("new-session")
-                    .h(px(38.))
+                    .h(px(32.))
+                    .px(px(10.))
                     .rounded(px(12.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
                     .when(home_open, |this| this.bg(colors.ghost_element_selected))
-                    .justify_center()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.ghost_element_hover))
                     .child(Icon::new(IconName::CirclePlus).size(IconSize::Small))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("New Session"),
-                    )
+                    .child(div().flex_1().text_size(px(14.)).child("New Session"))
+                    .child(KeyHint::new("⌘N"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_home(cx))),
             )
             // Section header: label, then search, filter and add folder.
@@ -372,18 +365,18 @@ impl HubView {
             .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| this.send_home(cx)))
             .child(
                 div()
-                    .px(px(18.))
-                    .pt(px(14.))
-                    .pb(px(4.))
-                    .min_h(px(48.))
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(10.))
+                    .min_h(px(76.))
                     .text_size(px(15.))
                     .line_height(px(24.))
                     .child(self.home.input.clone()),
             )
             .child(
                 h_flex()
-                    .px(px(10.))
-                    .pb(px(10.))
+                    .px(px(12.))
+                    .pb(px(12.))
                     .gap(px(6.))
                     .child(chip(
                         "home-workspace",
@@ -868,32 +861,46 @@ pub(super) fn theme_tile(
         TilePreview::System => {
             let light = crate::ui::Theme::windowpane(false).colors;
             let dark = crate::ui::Theme::windowpane(true).colors;
-            // gpui has no clip paths: thin columns of the dark preview, each
-            // cut at the diagonal, draw the "/" split over the light one.
-            const STRIP: f32 = 2.;
-            let strips = (0..(WIDTH / STRIP) as usize).map(|index| {
-                let x = index as f32 * STRIP;
-                let top = HEIGHT * (1. - (x + STRIP / 2.) / WIDTH);
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(top))
-                    // One pixel of overlap hides seams at fractional display scales.
-                    .w(px(STRIP + 1.))
-                    .h(px(HEIGHT - top))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(-x))
-                            .top(px(-top))
-                            .w(px(WIDTH))
-                            .h(px(HEIGHT))
-                            .flex()
-                            .child(draw(&dark)),
-                    )
-            });
-            picture.child(draw(&light)).children(strips.collect::<Vec<_>>())
+            // Light window, then the dark theme over the lower-right half as one
+            // anti-aliased triangle, with the dark composer drawn on top.
+            picture
+                .bg(light.editor_background)
+                .child(
+                    v_flex()
+                        .w(px(44.))
+                        .h_full()
+                        .p(px(6.))
+                        .gap(px(4.))
+                        .bg(light.panel_background)
+                        .border_r_1()
+                        .border_color(light.border_variant)
+                        .child(div().h(px(8.)).rounded(px(3.)).bg(light.border))
+                        .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(light.border_variant))
+                        .child(div().h(px(4.)).w(px(22.)).rounded_full().bg(light.text_accent.opacity(0.6))),
+                )
+                .child(
+                    svg()
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .path(IconName::Diagonal.path())
+                        .text_color(dark.editor_background),
+                )
+                .child(
+                    h_flex()
+                        .absolute()
+                        .left(px(96.))
+                        .top(px(68.))
+                        .h(px(16.))
+                        .w(px(64.))
+                        .pr(px(2.))
+                        .justify_end()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(dark.border)
+                        .bg(dark.elevated_surface_background)
+                        .child(div().size(px(10.)).rounded_full().bg(dark.text_accent)),
+                )
         }
         TilePreview::Colors(theme) => picture.child(draw(&theme)),
     };
