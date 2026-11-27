@@ -3177,14 +3177,16 @@ impl ChatView {
         let open = self.model_picker.is_some();
         let chip = h_flex()
             .id("model-chip")
-            .gap(px(4.))
-            .h(px(22.))
-            .px(px(6.))
+            // Same chip as the home composer: 32px control, 14px label.
+            .gap(px(8.))
+            .h(px(32.))
+            .px(px(12.))
             .min_w(px(0.))
             .rounded(px(4.))
             .cursor_pointer()
-            .when(open, |this| this.bg(colors.ghost_element_selected))
-            .hover(|style| style.bg(colors.ghost_element_hover))
+            .bg(colors.element_background)
+            .when(open, |this| this.bg(colors.element_active))
+            .hover(|style| style.bg(colors.element_hover))
             .active(|style| style.bg(colors.ghost_element_active))
             // Keep focus in the composer; the picker focuses its own filter.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -3197,8 +3199,7 @@ impl ChatView {
             })
             .child(
                 Label::new(self.model_label())
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted)
+                    .weight(FontWeight::MEDIUM)
                     .truncate(),
             )
             .child(
