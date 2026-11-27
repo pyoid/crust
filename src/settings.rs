@@ -28,8 +28,8 @@ const DEFAULT_FILE: &str = r#"// Windowpane settings.
 // saved, and the Settings page (⌘, or Ctrl+,) writes here too.
 // Comments and trailing commas are allowed.
 {
-  // "system" follows the system light or dark mode, or pick a theme: "Ayu Dark",
-  // "Ayu Light", or the name of one of your themes (JSON files in the themes
+  // "system" follows the system light or dark mode, or pick a theme: "Windowpane Dark",
+  // "Windowpane Light", "Ayu Dark", "Ayu Light", or the name of one of your themes (JSON files in the themes
   // folder next to this file; the Settings page can create one).
   "theme": "system",
 
@@ -597,8 +597,8 @@ mod tests {
 
     #[test]
     fn setting_a_value_keeps_comments_and_other_keys() {
-        let updated = set_top_level_value(DEFAULT_FILE, "theme", &json!("Ayu Light"));
-        assert!(updated.contains(r#""theme": "Ayu Light""#));
+        let updated = set_top_level_value(DEFAULT_FILE, "theme", &json!(THEME_LIGHT));
+        assert!(updated.contains(r#""theme": "Windowpane Light""#));
         assert!(updated.contains("// \"system\" follows the system"));
         assert_eq!(parse(&updated).unwrap().theme, THEME_LIGHT);
 
