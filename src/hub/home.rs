@@ -634,11 +634,22 @@ impl HubView {
                 })),
             )
             .child(div().flex_1())
-            .child(
-                Button::new("onboarding-skip", "Skip setup")
+            // Always in view: Next moves on, and on the last step Skip finishes.
+            .child(match step {
+                OnboardingStep::FirstChange => Button::new("onboarding-skip", "Skip")
                     .style(ButtonStyle::Subtle)
                     .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
-            );
+                _ => {
+                    let next = if step == OnboardingStep::Theme {
+                        OnboardingStep::Account
+                    } else {
+                        OnboardingStep::FirstChange
+                    };
+                    Button::new("onboarding-next", "Next")
+                        .style(ButtonStyle::Subtle)
+                        .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(next, cx)))
+                }
+            });
 
         let body: AnyElement = match step {
             OnboardingStep::Theme => {

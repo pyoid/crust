@@ -606,11 +606,14 @@ impl ProvidersView {
             this.update(cx, |this, cx| {
                 this.claude_busy = false;
                 this.notice = Some(match output {
-                    Ok(output) if output.status.success() => (
-                        "Claude Code is set up. Sign in next; new sessions can then use claude-bridge models."
-                            .to_string(),
-                        Color::Success,
-                    ),
+                    Ok(output) if output.status.success() => {
+                        this.sign_in_claude(cx);
+                        (
+                            "Finish signing in in the Claude Code window, then press Check again. New sessions can then use claude-bridge models."
+                                .to_string(),
+                            Color::Muted,
+                        )
+                    }
                     Ok(output) => {
                         let text = String::from_utf8_lossy(&output.stderr);
                         (
@@ -882,8 +885,8 @@ impl ProvidersView {
             )
         } else if !installed {
             (
-                "Your Pro or Max plan, through Claude Code",
-                connect_button("claude-setup", "Set up", cx)
+                "Your Claude Pro or Max plan",
+                connect_button("claude-connect", "Connect", cx)
                     .on_click(cx.listener(|this, _, _, cx| this.install_claude_bridge(cx)))
                     .into_any_element(),
             )
@@ -894,7 +897,7 @@ impl ProvidersView {
             )
         } else {
             (
-                "Signs in with Claude Code's own window",
+                "Your Claude Pro or Max plan",
                 h_flex()
                     .gap(px(4.))
                     .child(
@@ -903,13 +906,13 @@ impl ProvidersView {
                             .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
                     )
                     .child(
-                        connect_button("claude-sign-in", "Sign in", cx)
+                        connect_button("claude-connect", "Connect", cx)
                             .on_click(cx.listener(|this, _, _, cx| this.sign_in_claude(cx))),
                     )
                     .into_any_element(),
             )
         };
-        self.account_row(true, "claude-code", "Claude", subtitle.into(), action, cx)
+        self.account_row(true, "claude-code", "Claude Code", subtitle.into(), action, cx)
             .into_any_element()
     }
 
@@ -1302,6 +1305,7 @@ impl ProvidersView {
     fn render_endpoint(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let presets: [(&str, &str, &str); 3] = [
+            // Ollama, LM Studio, llama.cpp.
             ("Ollama", "ollama", "http://localhost:11434/v1"),
             ("LM Studio", "lmstudio", "http://localhost:1234/v1"),
             ("llama.cpp", "llamacpp", "http://localhost:8080/v1"),
@@ -1441,24 +1445,72 @@ fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpu
         .child(div().w_full().min_w(px(0.)).child(input.clone()))
 }
 
-/// A letter on a soft tint picked from the id, so each provider is recognisable.
+/// The provider's logo on a neutral tile; a letter for providers without one.
 fn avatar(id: &str, name: &str, cx: &App) -> AnyElement {
-    let hue = id.bytes().fold(7u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as u32)) % 360;
-    let hue = hue as f32 / 360.;
-    let dark = cx.theme().is_dark();
-    div()
+    let colors = &cx.theme().colors;
+    let tile = div()
         .size(px(34.))
         .flex_none()
         .rounded(px(10.))
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::hsla(hue, 0.6, 0.55, 0.16))
-        .text_color(gpui::hsla(hue, 0.55, if dark { 0.72 } else { 0.38 }, 1.))
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(name.chars().next().unwrap_or('?').to_uppercase().to_string())
-        .into_any_element()
+        .bg(colors.element_background)
+        .border_1()
+        .border_color(colors.border_variant);
+    match provider_logo(id) {
+        Some(logo) => tile
+            .child(gpui::svg().path(logo.path()).size(px(18.)).text_color(colors.text))
+            .into_any_element(),
+        None => tile
+            .text_color(colors.text)
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(name.chars().next().unwrap_or('?').to_uppercase().to_string())
+            .into_any_element(),
+    }
+}
+
+/// pi provider ids (and regional variants like `minimax-cn`) to their logos.
+fn provider_logo(id: &str) -> Option<IconName> {
+    let logos: [(&str, IconName); 32] = [
+        ("claude-code", IconName::LogoClaudecode),
+        ("anthropic", IconName::LogoClaude),
+        ("openai", IconName::LogoOpenai),
+        ("github-copilot", IconName::LogoGithubcopilot),
+        ("openrouter", IconName::LogoOpenrouter),
+        ("kimi", IconName::LogoKimi),
+        ("meta", IconName::LogoMeta),
+        ("xai", IconName::LogoXai),
+        ("amazon-bedrock", IconName::LogoBedrock),
+        ("ant-ling", IconName::LogoAntgroup),
+        ("azure", IconName::LogoAzure),
+        ("baseten", IconName::LogoBaseten),
+        ("cerebras", IconName::LogoCerebras),
+        ("cloudflare", IconName::LogoCloudflare),
+        ("deepseek", IconName::LogoDeepseek),
+        ("fireworks", IconName::LogoFireworks),
+        ("google-vertex", IconName::LogoVertexai),
+        ("google", IconName::LogoGemini),
+        ("groq", IconName::LogoGroq),
+        ("huggingface", IconName::LogoHuggingface),
+        ("minimax", IconName::LogoMinimax),
+        ("mistral", IconName::LogoMistral),
+        ("moonshot", IconName::LogoMoonshot),
+        ("nvidia", IconName::LogoNvidia),
+        ("opencode", IconName::LogoOpencode),
+        ("qwen", IconName::LogoQwen),
+        ("together", IconName::LogoTogether),
+        ("typesafe", IconName::LogoTypesafeai),
+        ("vercel", IconName::LogoVercel),
+        ("xiaomi", IconName::LogoXiaomimimo),
+        ("zai", IconName::LogoZai),
+        ("ollama", IconName::LogoOllama),
+    ];
+    logos
+        .into_iter()
+        .find(|(prefix, _)| id == *prefix || id.starts_with(&format!("{prefix}-")))
+        .map(|(_, logo)| logo)
 }
 
 /// The one action that matters in a row: a small pill in the text color.
