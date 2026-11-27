@@ -1010,15 +1010,19 @@ pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
         theme_tile("Ayu Light".into(), "Ayu Light".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(false).colors), is("Ayu Light"), cx),
         theme_tile("Ayu Dark".into(), "Ayu Dark".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(true).colors), is("Ayu Dark"), cx),
     ];
-    let user: Vec<(SharedString, crate::ui::ThemeColors)> = cx
+    // A file that shadows a built-in theme shows once, as the user's.
+    let mut seen = std::collections::HashSet::new();
+    let themes: Vec<(SharedString, crate::ui::ThemeColors, bool)> = cx
         .global::<settings::UserThemes>()
         .themes
         .iter()
-        .map(|theme| (theme.name.clone(), theme.theme().colors))
+        .filter(|theme| seen.insert(theme.name.to_lowercase()))
+        .map(|theme| (theme.name.clone(), theme.theme().colors, theme.is_bundled()))
         .collect();
-    for (name, colors) in user {
+    for (name, colors, bundled) in themes {
         let selected = is(&name);
-        tiles.push(theme_tile(name.clone(), name, Some(IconName::Sparkle), TilePreview::Colors(colors), selected, cx));
+        let icon = (!bundled).then_some(IconName::Sparkle);
+        tiles.push(theme_tile(name.clone(), name, icon, TilePreview::Colors(colors), selected, cx));
     }
     tiles
 }

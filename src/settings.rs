@@ -176,6 +176,8 @@ impl UserThemes {
         }
         self.stamp = stamp;
         (self.themes, self.errors) = user_theme::load_dir(&self.directory);
+        // Yours first, so a file with the same name replaces a built-in one.
+        self.themes.extend(user_theme::bundled());
         for error in &self.errors {
             eprintln!("windowpane: theme not loaded: {error}");
         }
@@ -271,7 +273,8 @@ pub fn init(cx: &mut App) {
     });
     let mut themes = UserThemes {
         directory: themes_directory(),
-        themes: Vec::new(),
+        // The built-ins, even when there is no themes folder to read.
+        themes: user_theme::bundled(),
         errors: Vec::new(),
         theme_error: None,
         stamp: Vec::new(),

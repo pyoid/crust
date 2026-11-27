@@ -1,0 +1,10 @@
+{
+  "name": "Solarized Light",
+  "appearance": "light",
+  "background": "#fdf6e3",
+  "text": "#586e75",
+  "accent": "#268bd2",
+  "added": "#859900",
+  "removed": "#dc322f",
+  "warning": "#b58900"
+}

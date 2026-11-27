@@ -1,0 +1,10 @@
+{
+  "name": "Nord",
+  "appearance": "dark",
+  "background": "#2e3440",
+  "text": "#eceff4",
+  "accent": "#88c0d0",
+  "added": "#a3be8c",
+  "removed": "#bf616a",
+  "warning": "#ebcb8b"
+}
