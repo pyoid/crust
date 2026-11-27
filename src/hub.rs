@@ -77,7 +77,7 @@ const KEY_CONTEXT: &str = "Hub";
 const RENAME_CONTEXT: &str = "SessionRename";
 const SETTINGS_FIELD_CONTEXT: &str = "SettingsField";
 /// Height of the strip of open session tabs above the chat.
-const TAB_BAR_HEIGHT: f32 = 34.;
+const TAB_BAR_HEIGHT: f32 = 40.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
 /// How long the first sessions wait for plugin manifests to be read.
 const PLUGIN_LOAD_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -1851,7 +1851,9 @@ impl HubView {
                 .flex_none()
                 .w_full()
                 .h(px(TAB_BAR_HEIGHT))
-                .bg(colors.panel_background)
+                .bg(colors.editor_background)
+                .border_b_1()
+                .border_color(colors.border_variant)
                 .overflow_x_scroll()
                 .children(close_all)
                 .children(tabs)
@@ -1865,9 +1867,7 @@ impl HubView {
                         }))
                         .flex_1()
                         .min_w(px(0.))
-                        .h_full()
-                        .border_b_1()
-                        .border_color(colors.border_variant),
+                        .h_full(),
                 )
                 .into_any_element(),
         )
@@ -1981,20 +1981,29 @@ impl HubView {
             .id(ElementId::from(("session-tab", id)))
             .group(group.clone())
             .flex_none()
+            .relative()
             .max_w(px(220.))
             .h_full()
-            .pl(px(10.))
+            .pl(px(12.))
             .pr(px(4.))
-            .gap(px(6.))
-            .border_r_1()
-            .border_color(colors.border_variant)
+            .gap(px(8.))
             .cursor_pointer()
+            // Tabs sit on the panel: secondary text at rest; the selected one
+            // in primary semibold over a 3px accent underline (two cues).
             .map(|this| {
                 if is_active {
-                    this.bg(colors.editor_background)
+                    this.child(
+                        div()
+                            .absolute()
+                            .left(px(8.))
+                            .right(px(8.))
+                            .bottom_0()
+                            .h(px(3.))
+                            .rounded(px(1.5))
+                            .bg(colors.text_accent),
+                    )
                 } else {
-                    this.border_b_1()
-                        .hover(|style| style.bg(colors.ghost_element_hover))
+                    this.hover(|style| style.bg(colors.ghost_element_hover))
                 }
             })
             .tooltip(Tooltip::text(tooltip))
@@ -2024,12 +2033,12 @@ impl HubView {
             .child(
                 div().min_w(px(0.)).child(
                     Label::new(title)
-                        .size(LabelSize::Small)
                         .color(if is_active {
                             Color::Default
                         } else {
                             Color::Muted
                         })
+                        .when(is_active, |label| label.weight(FontWeight::SEMIBOLD))
                         .truncate(),
                 ),
             )
