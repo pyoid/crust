@@ -224,7 +224,7 @@ impl HubView {
             .child(
                 self.nav_row("nav-search", IconName::Search, "Search", Some("⌘K"), self.search_open, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_session_search(&SearchSessions, window, cx)
+                        this.open_palette(window, cx)
                     })),
             )
             .child(

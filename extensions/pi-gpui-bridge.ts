@@ -14,6 +14,14 @@
  *    through `setStatus("pi-gpui:usage", ...)`, which RPC forwards.
  */
 const STATUS_KEY = "pi-gpui:usage";
+const TITLE_KEY = "pi-gpui:title";
+
+/** First line, no quotes or "Title:" label, at most 60 characters. */
+export function cleanTitle(text: string): string {
+	let title = (text.split(/\r?\n/).find((line) => line.trim()) ?? "").trim();
+	title = title.replace(/^title\s*[:\-]\s*/i, "").replace(/^["'`*]+|["'`*.!]+$/g, "").trim();
+	return title.length > 60 ? `${title.slice(0, 59).trimEnd()}…` : title;
+}
 
 type PlanLimit = { windowMinutes: number; usedPercent: number; resetsAt?: number };
 
@@ -107,6 +115,45 @@ export default function (pi: any) {
 			);
 		} catch {}
 	};
+
+	// Chat titles, like Claude's and Codex's: after the first prompt, the
+	// session's own model names it in a few words. Never overwrites a name.
+	let titling = false;
+	pi.on("before_agent_start", (event: any, ctx: any) => {
+		const prompt = typeof event.prompt === "string" ? event.prompt.trim() : "";
+		if (titling || !prompt || pi.getSessionName() || !ctx.model || !ctx.hasUI) return;
+		titling = true;
+		const model = ctx.model;
+		(async () => {
+			try {
+				const response = await ctx.modelRegistry.complete(
+					model,
+					{
+						systemPrompt:
+							"You name chat sessions. Reply with only a title of 2 to 6 words for the user's request, in sentence case, with no quotes, no trailing punctuation and no preamble.",
+						messages: [
+							{
+								role: "user",
+								content: [{ type: "text", text: prompt.slice(0, 2000) }],
+								timestamp: Date.now(),
+							},
+						],
+					},
+					{ cacheRetention: "none" },
+				);
+				const text = (response?.content ?? [])
+					.filter((part: any) => part.type === "text")
+					.map((part: any) => part.text)
+					.join(" ");
+				const title = cleanTitle(text);
+				if (!title || pi.getSessionName()) return;
+				pi.setSessionName(title);
+				ctx.ui.setStatus(TITLE_KEY, title);
+			} catch {
+				titling = false; // try again on the next prompt
+			}
+		})();
+	});
 
 	pi.on("session_start", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("model_select", (_event: unknown, ctx: any) => publish(ctx));

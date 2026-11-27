@@ -114,6 +114,8 @@ pub struct SelectableText {
     font_family: Option<SharedString>,
     /// Lay out on one line per hard line break and report the natural width.
     no_wrap: bool,
+    /// Width of the longest wrapped line instead of the full width (bubbles).
+    fit: bool,
     spans: Rc<[(Range<usize>, SpanStyle)]>,
 }
 
@@ -136,12 +138,19 @@ impl SelectableText {
             monospace: false,
             font_family: None,
             no_wrap: false,
+            fit: false,
             spans: Rc::from([]),
         }
     }
 
     pub fn font_family(mut self, family: impl Into<SharedString>) -> Self {
         self.font_family = Some(family.into());
+        self
+    }
+
+    /// Wraps like normal text but takes only as wide as its longest line.
+    pub fn fit_content(mut self) -> Self {
+        self.fit = true;
         self
     }
 
@@ -327,8 +336,11 @@ impl Element for SelectableText {
         let (runs, font_size, line_height) = self.text_params(window, cx);
         let text = self.text.clone();
         let no_wrap = self.no_wrap;
+        let fit = self.fit;
         let mut style = Style::default();
-        if no_wrap {
+        if fit {
+            // Auto width: measured below as the longest wrapped line.
+        } else if no_wrap {
             // Natural width; a scrolling parent shows what does not fit.
             style.flex_shrink = 0.;
         } else {
@@ -353,12 +365,18 @@ impl Element for SelectableText {
                     .map(|line| line.size(line_height).height)
                     .fold(px(0.), |total, height| total + height)
                     .max(line_height);
-                let width = width.unwrap_or_else(|| {
+                let longest = || {
                     lines
                         .iter()
                         .map(|line| line.size(line_height).width)
                         .fold(px(0.), Pixels::max)
-                });
+                };
+                let width = if fit && known.width.is_none() {
+                    // Round up so the measured width never wraps the last word.
+                    (longest() + px(1.)).min(width.unwrap_or(px(f32::MAX)))
+                } else {
+                    width.unwrap_or_else(longest)
+                };
                 size(width, height)
             });
         (layout_id, ())

@@ -102,6 +102,13 @@ impl HubView {
         cx.notify();
     }
 
+    /// Fills the query field, as when the palette hands over a search.
+    pub(super) fn set_search_text(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(page) = &self.search {
+            page.input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
     pub(super) fn close_session_search(&mut self, cx: &mut Context<Self>) {
         if self.search_open {
             self.search_open = false;

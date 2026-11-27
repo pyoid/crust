@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
-    FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, KeyDownEvent, MouseMoveEvent,
     Pixels, Point, SharedString, StyleRefinement, Subscription, Task, Window, WindowControlArea,
     actions, anchored, deferred, div, point, px,
 };
@@ -54,6 +54,7 @@ actions!(
         ToggleChanges,
         ReloadSessions,
         SearchSessions,
+        OpenPalette,
         CloseSessionSearch,
         ToggleSearchCase,
         ToggleSearchWord,
@@ -62,6 +63,7 @@ actions!(
 );
 
 mod home;
+mod palette;
 mod search;
 
 use home::HomeState;
@@ -128,8 +130,8 @@ pub fn bind_keys(cx: &mut App) {
             SearchSessions,
             Some(KEY_CONTEXT),
         ),
-        // Ctrl+K: the quick switcher convention (Slack, GitHub, Chrome).
-        KeyBinding::new(&crate::keys::binding("cmd-k"), SearchSessions, Some(KEY_CONTEXT)),
+        // Ctrl+K: the quick switcher convention (Slack, GitHub, Chrome), for anything.
+        KeyBinding::new(&crate::keys::binding("cmd-k"), OpenPalette, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("alt-cmd-c"),
@@ -370,6 +372,8 @@ pub struct HubView {
     home: HomeState,
     /// Session search (⌘⇧F); kept when hidden, so it comes back as it was.
     search: Option<search::SearchPage>,
+    /// The Ctrl+K palette, while open.
+    palette: Option<palette::Palette>,
     /// The search page replaces the main area.
     search_open: bool,
     /// A session opened from search: scroll to this line once it is shown.
@@ -551,6 +555,7 @@ impl HubView {
             command_held: false,
             settings_page: None,
             search: None,
+            palette: None,
             search_open: false,
             pending_reveal: None,
             docks,
@@ -1123,7 +1128,18 @@ impl HubView {
             .pending_reveal
             .take_if(|(file, _)| session.as_deref() == Some(file.as_path()))
             .map(|(_, line)| line);
+        // The sidebar already knows the title; keep it while history loads.
+        let known_title = session.as_ref().and_then(|file| {
+            self.workspaces
+                .iter()
+                .flat_map(|entry| entry.sessions.iter())
+                .find(|summary| &summary.path == file)
+                .map(|summary| summary.title.clone())
+        });
         let view = cx.new(|cx| ChatView::new(workspace_path, session, installation, plugins, cx));
+        if let Some(title) = known_title {
+            view.update(cx, |view, _| view.set_known_title(title));
+        }
         if let Some(line) = reveal {
             view.update(cx, |view, cx| view.reveal_line(line, cx));
         }
@@ -2139,7 +2155,7 @@ impl HubView {
                 .gap(px(2.))
                 .child(
                     IconButton::new("search-sessions", IconName::Search)
-                        .tooltip(Tooltip::with_keys("Search sessions", "⌘K"))
+                        .tooltip(Tooltip::with_keys("Search messages", "⌘⇧F"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_session_search(&SearchSessions, window, cx)
                         })),
@@ -2502,7 +2518,6 @@ impl HubView {
                 };
                 rows.push(
                     ListItem::new(("show-hidden", index))
-                        .indent_level(1)
                         .start_slot(
                             div().w(px(12.)).flex().justify_center().child(
                                 Icon::new(if show_hidden {
@@ -2778,22 +2793,18 @@ impl HubView {
                 this.delete_session(row.clone(), cx);
             }))
         });
+        let _ = (hide_button, close_button);
         let hover_buttons = match quick_delete {
             Some(delete) => h_flex().child(delete),
-            None => h_flex()
-                .gap(px(2.))
-                .children(hide_button)
-                .child(menu_button)
-                .children(close_button),
+            None => h_flex().child(menu_button),
         };
 
         let item = ListItem::new(row.id.clone())
-            .indent_level(1)
             .toggle_state(is_active)
             .start_slot(div().w(px(16.)).flex().justify_center().child(marker))
             .child(title)
             .on_click(on_click);
-        item.when_some(row.age.clone(), |item, age| {
+        let item = item.when_some(row.age.clone(), |item, age| {
             item.end_slot(
                 Label::new(age)
                     .size(LabelSize::XSmall)
@@ -2801,7 +2812,52 @@ impl HubView {
             )
         })
         .end_hover_slot(hover_buttons)
-        .into_any_element()
+        .into_any_element();
+        // Right click opens the same menu as ···.
+        div()
+            .id(ElementId::Name(format!("session-row:{}", row.id).into()))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.session_menu = Some(SessionMenu {
+                        row: row.clone(),
+                        position: event.position,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(item)
+            .into_any_element()
+    }
+
+    /// The session menu's one-letter keys, while it is open.
+    fn on_session_menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = &self.session_menu else { return };
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let row = menu.row.clone();
+        let running = row.open_chat.as_ref().is_some_and(|view| view.read(cx).is_running());
+        match event.keystroke.key.as_str() {
+            "escape" => {}
+            "r" => self.start_rename(row, window, cx),
+            "h" => {
+                if let Some(file) = row.file.clone() {
+                    self.toggle_hidden(file, cx);
+                }
+            }
+            "c" => {
+                if let Some(view) = row.open_chat.clone() {
+                    self.confirm_close(view, window, cx);
+                }
+            }
+            "d" if row.file.is_some() && !running => self.confirm_delete(row, running, window, cx),
+            _ => return,
+        }
+        self.session_menu = None;
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn render_session_menu(&self, menu: &SessionMenu, cx: &mut Context<Self>) -> AnyElement {
@@ -2815,21 +2871,27 @@ impl HubView {
             .file
             .as_ref()
             .is_some_and(|file| self.hidden_sessions.contains(file));
+        let key_for = |id: &str| match id {
+            "menu-rename" => "R",
+            "menu-hide" => "H",
+            "menu-close" => "C",
+            _ => "D",
+        };
         let item =
-            |id: &'static str, icon: IconName, label: &'static str, color: Color, enabled: bool| {
+            |id: &'static str, _icon: IconName, label: &'static str, color: Color, enabled: bool| {
                 h_flex()
                     .id(id)
-                    .h(px(28.))
-                    .px(px(8.))
+                    .h(px(34.))
+                    .px(px(12.))
                     .gap(px(8.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .when(enabled, |this| {
                         this.cursor_pointer()
                             .hover(|style| style.bg(colors.element_hover))
                     })
                     .when(!enabled, |this| this.opacity(0.45))
-                    .child(Icon::new(icon).size(IconSize::XSmall).color(color))
-                    .child(Label::new(label).size(LabelSize::Small).color(color))
+                    .child(div().flex_1().child(Label::new(label).color(color)))
+                    .child(Label::new(key_for(id)).color(Color::Muted))
             };
 
         let rename = item(
@@ -2903,9 +2965,9 @@ impl HubView {
             anchored().position(menu.position).child(
                 v_flex()
                     .id("session-menu")
-                    .w(px(190.))
-                    .p(px(4.))
-                    .rounded(px(8.))
+                    .w(px(220.))
+                    .p(px(6.))
+                    .rounded(px(12.))
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.elevated_surface_background)
@@ -2918,7 +2980,7 @@ impl HubView {
                     .child(rename)
                     .child(hide)
                     .children(close)
-                    .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
+                    .child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.border_variant))
                     .child(delete),
             ),
         )
@@ -4381,7 +4443,8 @@ impl HubView {
                 .border_color(colors.text_accent)
                 .text_color(colors.text_accent)
                 .cursor_pointer()
-                .hover(|style| style.bg(colors.text_accent).text_color(colors.editor_background))
+                // A soft tint on hover: swapping text colour on hover loses the label in gpui.
+                .hover(|style| style.bg(colors.text_accent.opacity(0.12)))
                 .tooltip(Tooltip::text(tooltip))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -4616,85 +4679,37 @@ impl HubView {
             Color::Muted
         };
 
-        let (breadcrumb, status) = match &self.active_chat {
+        // The chat you are in, by name; anywhere else, the app's name.
+        let in_chat = self.settings_page.is_none() && !self.search_open && !self.providers_open;
+        let (title, status) = match self.active_chat.as_ref().filter(|_| in_chat) {
             Some(chat) => {
                 let chat = chat.read(cx);
-                let workspace = chat.workspace();
-                // The same name the sidebar shows ("Chats" for chats without a folder).
-                let workspace_name = self
-                    .workspaces
-                    .iter()
-                    .find(|entry| entry.path == workspace)
-                    .map(|entry| entry.name.to_string())
-                    .unwrap_or_else(|| {
-                        workspace
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| workspace.display().to_string())
-                    });
-                // Codex-style: the session title, then its project in muted text.
-                let breadcrumb = h_flex()
-                    .id("title-breadcrumb")
-                    .gap(px(8.))
-                    .min_w(px(0.))
-                    .tooltip(Tooltip::text(sessions::display_path(workspace)))
-                    .child(
-                        div().min_w(px(0.)).child(
-                            Label::new(home::shorten(&chat.title(), 64))
-                                .weight(FontWeight::SEMIBOLD)
-                                .color(text_color),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(Label::new(workspace_name).color(Color::Muted)),
-                    )
-                    .into_any_element();
                 let status = match chat.status() {
-                    ChatStatus::Busy => h_flex()
-                        .gap(px(6.))
-                        .child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
-                        .child(LoadingLabel::new("Working").size(LabelSize::Small)),
+                    ChatStatus::Busy => Some(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
+                            .child(LoadingLabel::new("Working").size(LabelSize::Small)),
+                    ),
                     // Ready is the normal state; only say something when it isn't.
-                    ChatStatus::Ready => h_flex(),
-                    ChatStatus::Stopped => h_flex()
-                        .gap(px(6.))
-                        .child(Indicator::dot(Color::Error))
-                        .child(
-                            Label::new("Stopped")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
+                    ChatStatus::Ready => None,
+                    ChatStatus::Stopped => Some(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(Indicator::dot(Color::Error))
+                            .child(Label::new("Stopped").size(LabelSize::Small).color(Color::Muted)),
+                    ),
                 };
-                (breadcrumb, Some(status))
+                (chat.title(), status)
             }
-            None => (
-                Label::new("New session")
-                    .weight(FontWeight::SEMIBOLD)
-                    .color(text_color)
-                    .into_any_element(),
-                None,
-            ),
+            None => ("Windowpane".to_string(), None),
         };
-        let page_title = if self.settings_page.is_some() {
-            Some("Settings")
-        } else if self.search_open {
-            Some("Search")
-        } else {
-            None
-        };
-        let (breadcrumb, status) = if let Some(title) = page_title {
-            (
-                Label::new(title)
-                    .weight(FontWeight::SEMIBOLD)
-                    .color(text_color)
-                    .into_any_element(),
-                None,
-            )
-        } else {
-            (breadcrumb, status)
-        };
+        // Leave the centred search its space: about 7.5 px per character.
+        let title_room = (f32::from(window.viewport_size().width) / 2. - 260.).max(80.);
+        let breadcrumb = Label::new(home::shorten(&title, (title_room / 7.5) as usize))
+            .weight(FontWeight::SEMIBOLD)
+            .color(text_color)
+            .into_any_element();
 
         let plugin_statuses: Vec<AnyElement> = self
             .plugins
@@ -4731,54 +4746,33 @@ impl HubView {
             .collect();
 
         let corners = crate::window_frame::content_corners(window);
-        // Search centred on the window, 360x32, with its shortcut as a chip.
-        // Shown only where it clears the title bar's controls: an open chat adds
-        // status and actions on the right, so then it needs a wide window.
-        let mut room = if self.active_chat.is_some() { px(1560.) } else { px(1000.) };
-        // The Update pill (or its progress) takes trailing space too.
-        if self.pi_updating.is_some() || self.pi_updates.pi.is_some() || !self.pi_updates.packages.is_empty() {
-            room += px(500.);
-        }
-        let search = (window.viewport_size().width > room).then(|| {
-            div()
-                .absolute()
-                .top(px((TITLE_BAR_HEIGHT - 32.) / 2.))
-                .left(gpui::relative(0.5))
-                .ml(px(-180.))
-                .child(
-                    h_flex()
-                        .id("title-search")
-                        .w(px(360.))
-                        .h(px(32.))
-                        .px(px(12.))
-                        .gap(px(8.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(colors.border_variant)
-                        .bg(colors.elevated_surface_background)
-                        .cursor_pointer()
-                        .hover(|style| style.border_color(colors.border))
-                        // Not a drag handle: pressing here never moves the window.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_session_search(&SearchSessions, window, cx)
-                        }))
-                        .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Label::new("Search sessions").color(Color::Muted)),
-                        )
-                        .child(KeyHint::new("⌘K")),
-                )
-        });
+        let palette_open = self.palette.is_some();
+        let search_width = (window.viewport_size().width * 0.32).clamp(px(220.), px(420.));
+        let search = h_flex()
+            .id("title-search")
+            .flex_none()
+            .w(search_width)
+            .h(px(34.))
+            .px(px(12.))
+            .gap(px(8.))
+            .rounded_full()
+            .border_1()
+            .border_color(if palette_open { colors.border_focused } else { colors.border_variant })
+            .bg(colors.elevated_surface_background)
+            .cursor_pointer()
+            .hover(|style| style.border_color(colors.border))
+            // Not a drag handle: pressing here never moves the window.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))
+            .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
+            .child(div().flex_1().min_w(px(0.)).child(Label::new("Search").color(Color::Muted)))
+            .child(KeyHint::new("⌘K"));
         h_flex()
             .id("title-bar")
             .relative()
             .flex_none()
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
-            .children(search)
             .rounded_tl(corners.top_left)
             .rounded_tr(corners.top_right)
             .bg(if is_active {
@@ -4834,58 +4828,27 @@ impl HubView {
                     ))
                     .pr(px(10.))
                     .gap(px(12.))
-                    // Windows title bar: pane toggle, then the app icon and name.
-                    .children(self.render_dock_toggle(DockSide::Left, cx))
-                    .child(div().flex_1().min_w(px(0.)).flex().child(breadcrumb))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .flex_basis(px(0.))
+                            .min_w(px(0.))
+                            .gap(px(12.))
+                            .children(self.render_dock_toggle(DockSide::Left, cx))
+                            .child(div().min_w(px(0.)).flex().child(breadcrumb))
+                            .children(status),
+                    )
+                    .child(search)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .flex_basis(px(0.))
+                            .justify_end()
+                            .gap(px(8.))
                     .children(plugin_statuses)
-                    .children(status)
                     .children(self.render_update_pill(cx))
                     .children(self.render_update_chip(cx))
                     .children(self.render_usage_chip(cx))
-                    .when(
-                        !self.workspaces.iter().all(|entry| entry.chats.is_empty()),
-                        |this| {
-                            this.child(
-                                IconButton::new("reload-sessions", IconName::Refresh)
-                                    .loading(self.reloading_sessions)
-                                    .tooltip(Tooltip::with_keys("Reload all open sessions", "⌘⇧R"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.reload_sessions(&ReloadSessions, window, cx)
-                                    })),
-                            )
-                        },
-                    )
-                    .when_some(self.active_chat.clone(), |this, chat| {
-                        this.child(
-                            IconButton::new("session-tree", IconName::ListTree)
-                                .tooltip(Tooltip::with_keys("Session tree", "⌘⇧T"))
-                                .on_click(move |_, window, cx| {
-                                    chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
-                                }),
-                        )
-                    })
-                    .child({
-                        let expanded = cx.global::<DetailsExpanded>().expanded;
-                        IconButton::new(
-                            "toggle-details",
-                            if expanded {
-                                IconName::Eye
-                            } else {
-                                IconName::EyeOff
-                            },
-                        )
-                        .tooltip(Tooltip::with_keys(
-                            if expanded {
-                                "Collapse step details"
-                            } else {
-                                "Expand step details"
-                            },
-                            "⌘⇧E",
-                        ))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_details(&ToggleDetails, window, cx)
-                        }))
-                    })
                     .children(self.render_dock_toggle(DockSide::Right, cx))
                     .when(!cfg!(target_os = "macos"), |this| {
                         this.child(
@@ -4901,7 +4864,7 @@ impl HubView {
                                 })),
                         )
                     })
-                    .children(render_window_controls(window)),
+                    .children(render_window_controls(window))),
             )
     }
 
@@ -5073,6 +5036,8 @@ impl Render for HubView {
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_providers))
             .on_action(cx.listener(Self::open_session_search))
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
+            .capture_key_down(cx.listener(Self::on_session_menu_key))
             .on_action(cx.listener(Self::toggle_left_dock))
             .on_action(cx.listener(Self::toggle_right_dock))
             .on_action(cx.listener(Self::toggle_files))
@@ -5161,6 +5126,7 @@ impl Render for HubView {
             ))
             .children(self.render_home_menu(cx))
             .children(self.render_update_dialog(window, cx))
+            .children(self.render_palette(window, cx))
             .children(
                 self.session_menu
                     .as_ref()

@@ -1903,7 +1903,7 @@ pub fn picker_models(models: &[Value]) -> Vec<PickerModel> {
 }
 
 /// "Claude Opus 5 1M" -> "Claude Opus 5"; "GPT-6 (200K)" -> "GPT-6".
-fn strip_context(name: &str) -> String {
+pub fn strip_context(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let is_size = |word: &str| {
         let word = word.trim_matches(|c| c == '(' || c == ')');

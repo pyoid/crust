@@ -375,6 +375,8 @@ pub struct ChatView {
     workspace: PathBuf,
     session_file: Option<PathBuf>,
     session_name: Option<String>,
+    /// The sidebar's title for this session, shown until history loads.
+    known_title: Option<String>,
     installation: Installation,
     connection: Connection,
     loading_history: bool,
@@ -532,6 +534,7 @@ impl ChatView {
             workspace,
             session_file,
             session_name: None,
+            known_title: None,
             installation,
             connection: Connection::Failed(String::new()),
             loading_history: false,
@@ -855,7 +858,12 @@ impl ChatView {
                 }
                 _ => None,
             })
+            .or_else(|| self.known_title.clone())
             .unwrap_or_else(|| "New session".to_string())
+    }
+
+    pub fn set_known_title(&mut self, title: String) {
+        self.known_title = Some(title);
     }
 
     /// Starts a fresh pi for the same session, so it picks up updated pi,
@@ -2328,6 +2336,13 @@ impl ChatView {
                     self.usage_extra = Some(extra);
                 }
             }
+            // The bridge named the session after its first prompt.
+            "setStatus" if record["statusKey"] == "pi-gpui:title" => {
+                if let Some(title) = record["statusText"].as_str().filter(|t| !t.is_empty()) {
+                    self.session_name = Some(title.to_string());
+                    cx.emit(ChatEvent::Settled);
+                }
+            }
             // Other statuses, setWidget, setTitle: no UI for them yet.
             _ => {}
         }
@@ -2408,14 +2423,6 @@ impl ChatView {
             }
             _ => "Working…".to_string(),
         })
-    }
-
-    pub fn model_label(&self) -> String {
-        match (&self.model, &self.thinking_level) {
-            (Some(model), Some(level)) => format!("{} · {level}", model.name),
-            (Some(model), None) => model.name.to_string(),
-            _ => "Model".to_string(),
-        }
     }
 
     /// Coarse state for the window title bar.
@@ -2522,19 +2529,23 @@ impl ChatView {
                             ),
                     )
                 })
+                // Codex-style: a soft rounded bubble on the right, sized to its text.
+                .items_end()
                 .child(
                     div()
+                        .max_w(gpui::relative(0.8))
                         .px(px(16.))
                         .py(px(10.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border_variant)
-                        .bg(colors.elevated_surface_background)
-                        .child(SelectableText::new(
-                            key("user"),
-                            attachments::display_text(text),
-                            &self.selection,
-                        )),
+                        .rounded(px(20.))
+                        .bg(colors.element_hover)
+                        .child(
+                            SelectableText::new(
+                                key("user"),
+                                attachments::display_text(text),
+                                &self.selection,
+                            )
+                            .fit_content(),
+                        ),
                 )
                 .when(!images.is_empty(), |this| {
                     this.child(thumbnails(index, images, &colors))
@@ -2650,17 +2661,15 @@ impl ChatView {
                         .into_any_element(),
                 };
                 v_flex()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .overflow_hidden()
+                    // Codex-style: one quiet muted line; output opens in a soft card.
+                    .gap(px(4.))
                     .child(
                         h_flex()
-                            .gap(px(6.))
+                            .gap(px(8.))
                             .h(px(28.))
-                            .pl(px(8.))
-                            .pr(px(4.))
-                            .bg(colors.elevated_surface_background)
+                            .rounded(px(6.))
+                            .px(px(4.))
+                            .hover(|style| style.bg(colors.ghost_element_hover))
                             .child(status_icon)
                             .child(
                                 Icon::new(tool_icon(name))
@@ -2670,6 +2679,7 @@ impl ChatView {
                             .child(
                                 Label::new(name.clone())
                                     .size(LabelSize::Small)
+                                    .color(Color::Muted)
                                     .weight(FontWeight::MEDIUM),
                             )
                             .child(
@@ -2701,10 +2711,11 @@ impl ChatView {
                     .when(open, |this| {
                         this.child(
                             div()
-                                .px(px(8.))
-                                .py(px(6.))
-                                .border_t_1()
-                                .border_color(colors.border_variant)
+                                .ml(px(24.))
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .bg(colors.elevated_surface_background)
                                 .child(
                                     SelectableText::new(
                                         key("output"),
@@ -3182,7 +3193,7 @@ impl ChatView {
             .h(px(32.))
             .px(px(12.))
             .min_w(px(0.))
-            .rounded(px(4.))
+            .rounded_full()
             .cursor_pointer()
             .bg(colors.element_background)
             .when(open, |this| this.bg(colors.element_active))
@@ -3197,11 +3208,21 @@ impl ChatView {
             .when(self.switching_model, |this| {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
             })
+            // Pill like the home composer: model name, then the effort in muted text.
             .child(
-                Label::new(self.model_label())
-                    .weight(FontWeight::MEDIUM)
-                    .truncate(),
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.model.as_ref().map_or("Model".to_string(), |model| {
+                        crate::providers::strip_context(&model.name)
+                    })),
             )
+            .children(self.thinking_level.as_ref().filter(|_| self.model.is_some()).map(|level| {
+                div()
+                    .text_size(px(13.))
+                    .text_color(colors.text_muted)
+                    .child(thinking_label(level))
+            }))
             .child(
                 Icon::new(IconName::ChevronDown)
                     .size(IconSize::XSmall)
@@ -3314,19 +3335,38 @@ impl ChatView {
                         .on_click(cx.listener(|this, _, _, cx| this.request_abort(cx))),
                 )
             })
-            .child(
-                IconButton::new("send", IconName::ArrowUp)
-                    .style(if has_text && ready {
-                        ButtonStyle::Tinted(TintColor::Accent)
-                    } else {
-                        ButtonStyle::Filled
-                    })
-                    .size(ButtonSize::Medium)
-                    .disabled(!has_text || !ready)
-                    .loading(self.pending_prompt && !self.running)
+            .child({
+                // Round send, as on the home composer: accent when there is something to send.
+                let can_send = has_text && ready;
+                let (background, icon) = if can_send {
+                    (colors.text_accent, colors.editor_background)
+                } else {
+                    (colors.text.opacity(0.12), colors.text.opacity(0.38))
+                };
+                div()
+                    .id("send")
+                    .size(px(32.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(background)
                     .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
-            );
+                    .when(can_send, |this| {
+                        this.cursor_pointer().on_click(
+                            cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
+                        )
+                    })
+                    .child(if self.pending_prompt && !self.running {
+                        Spinner::new().size(IconSize::Small).into_any_element()
+                    } else {
+                        gpui::svg()
+                            .path(IconName::ArrowUp.path())
+                            .size(px(16.))
+                            .text_color(icon)
+                            .into_any_element()
+                    })
+            });
 
         div()
             .flex_none()
@@ -3362,11 +3402,14 @@ impl ChatView {
                             })
                             .children(slash_menu)
                             .w_full()
-                            .rounded(px(8.))
+                            // Matches the home composer: the big rounded front door.
+                            .rounded(px(24.))
+                            .shadow_md()
                             .border_1()
                             // A raised input on the content layer; focus takes the focus colour.
+                            // Focus brightens the edge a little; no accent ring.
                             .border_color(if focused {
-                                colors.border_focused
+                                colors.border
                             } else {
                                 colors.border_variant
                             })
@@ -3376,12 +3419,13 @@ impl ChatView {
                                 window.focus(&composer_focus);
                                 cx.stop_propagation();
                             })
-                            .child(self.composer.clone())
+                            // Inset so the caret and text clear the rounded corners.
+                            .child(div().px(px(10.)).pt(px(8.)).child(self.composer.clone()))
                             .child(
                                 h_flex()
                                     .gap(px(8.))
                                     .px(px(12.))
-                                    .pb(px(8.))
+                                    .pb(px(10.))
                                     .child(
                                         h_flex()
                                             .flex_1()
@@ -4188,5 +4232,20 @@ mod tests {
             tool_detail(&json!({ "path": "src/main.rs" })),
             "src/main.rs"
         );
+    }
+}
+
+/// pi's thinking level as the picker names it: "xhigh" is "Extra high".
+fn thinking_label(level: &str) -> String {
+    match level {
+        "xhigh" => "Extra high".to_string(),
+        "minimal" => "Minimal".to_string(),
+        other => {
+            let mut chars = other.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default()
+        }
     }
 }

@@ -125,6 +125,14 @@ icons! {
     Tool => "tool",
     Trash => "trash",
     Warning => "warning",
+    Bot => "bot",
+    ListChecks => "list_checks",
+    Target => "target",
+    Users => "users",
+    Zap => "zap",
+    Map => "map",
+    Layers => "layers",
+    Command => "command",
 }
 
 impl IconName {
@@ -159,9 +167,9 @@ pub enum IconSize {
 impl IconSize {
     pub fn pixels(self) -> Pixels {
         match self {
-            IconSize::XSmall => px(12.),
-            IconSize::Small => px(14.),
-            IconSize::Medium => px(16.),
+            IconSize::XSmall => px(14.),
+            IconSize::Small => px(16.),
+            IconSize::Medium => px(18.),
             IconSize::Large => px(24.),
         }
     }
