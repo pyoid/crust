@@ -205,7 +205,11 @@ fn discover() -> Option<PathBuf> {
 pub fn find_executable(name: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("PATH")
         && let Some(found) = std::env::split_paths(&path)
-            .map(|directory| directory.join(name))
+            .flat_map(|directory| {
+                // npm puts `pi.cmd` on PATH on Windows.
+                let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+                names.iter().map(move |extension| directory.join(format!("{name}{extension}")))
+            })
             .find(|candidate| candidate.is_file())
     {
         return Some(found);
@@ -247,7 +251,7 @@ pub fn find_executable(name: &str) -> Option<PathBuf> {
 fn remember_node_directory(executable: &Path) {
     let beside_pi = executable
         .parent()
-        .is_some_and(|directory| directory.join("node").is_file());
+        .is_some_and(|directory| directory.join(if cfg!(windows) { "node.exe" } else { "node" }).is_file());
     let directory = if beside_pi {
         None
     } else {

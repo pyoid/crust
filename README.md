@@ -1,4 +1,30 @@
-# Pi GPUI
+# Windowpane
+
+**A Windows port of [Pi GPUI](https://github.com/bytesbay/pi-gpui)**, the native GUI for the [pi](https://github.com/earendil-works/pi) coding agent. Upstream ships macOS and Linux builds only; this fork adds what it takes to build and run on Windows 10/11 (x86_64).
+
+> [!WARNING]
+> **This entire fork was vibecoded.** Every Windows change was written by an AI (Claude Opus 5.5, via Claude Code) with a human pointing at the problem, not reviewed line by line by a Rust or Windows expert. It builds and opens on the author's machine. Treat it as an unofficial, experimental build, and report real bugs here rather than to upstream.
+
+## Install on Windows
+
+1. Install pi (needs Node.js): `npm install -g @earendil-works/pi-coding-agent`
+2. Download `windowpane-*-windows-x86_64.zip` from [Releases](../../releases), unzip it anywhere and run `pi-gpui.exe`.
+
+Or build it yourself with Rust and the MSVC build tools: `cargo build --release`, then run `target\release\pi-gpui.exe`.
+
+### What differs on Windows
+
+- Attachments are hard links (or copies) instead of symlinks, which need Developer Mode on Windows.
+- pi is found on `PATH` as `pi.cmd`/`pi.exe`, or in `PI_EXECUTABLE`. There is no login-shell lookup.
+- Deleted sessions go to the Recycle Bin. "Reveal" opens Explorer, files open in Zed if `zed.exe` is on `PATH`, otherwise in their default app.
+- No single-instance handoff, and no self-update (there is nothing to update to). Grab new builds from Releases.
+- Keyboard shortcuts in the docs below say `⌘`; on Windows that is `Ctrl` where gpui maps it.
+
+Everything below is the upstream README.
+
+---
+
+## Pi GPUI (upstream)
 
 A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS and Linux.
 

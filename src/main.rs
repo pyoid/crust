@@ -56,6 +56,8 @@ fn main() {
         println!("{}", pi::compatibility_json());
         return;
     }
+    #[cfg(windows)]
+    hide_own_console();
     // Usage: pi-gpui [workspace | pi-gpui://link]. A workspace is added to
     // the sidebar and a new session is opened in it. Linux link handlers pass
     // the link as the argument (resources/pi-gpui.desktop).
@@ -282,4 +284,27 @@ fn app_menus() -> Vec<Menu> {
             ],
         },
     ]
+}
+
+/// Started from Explorer, the console window is ours alone: hide it, but keep
+/// it so pi, git and plugins inherit it instead of each opening a new one.
+/// Started from a terminal, it is the user's and stays as it is.
+#[cfg(windows)]
+fn hide_own_console() {
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
+    }
+    let mut pids = [0u32; 2];
+    // SAFETY: plain Win32 calls; the buffer outlives the call.
+    unsafe {
+        let window = GetConsoleWindow();
+        if !window.is_null() && GetConsoleProcessList(pids.as_mut_ptr(), 2) == 1 {
+            ShowWindow(window, 0); // SW_HIDE
+        }
+    }
 }

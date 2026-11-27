@@ -52,7 +52,11 @@ pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
         .join(unique_id());
     std::fs::create_dir_all(&directory)?;
     let link = directory.join(name);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(original, &link)?;
+    // Windows symlinks need Developer Mode; a hard link (or a copy across volumes) works for everyone.
+    #[cfg(windows)]
+    std::fs::hard_link(original, &link).or_else(|_| std::fs::copy(original, &link).map(drop))?;
     Ok(link)
 }
 

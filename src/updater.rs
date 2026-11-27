@@ -352,6 +352,10 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
 /// The end of this platform's release asset name: `Pi-GPUI-1.2.3-aarch64.zip`
 /// on macOS, `pi-gpui-1.2.3-linux-x86_64.tar.gz` on Linux.
 fn asset_suffix(arch: &str) -> String {
+    if cfg!(windows) {
+        // shortcut: no Windows release asset exists upstream, so self-update never fires here.
+        return format!("-windows-{arch}.zip");
+    }
     if cfg!(target_os = "macos") {
         format!("-{arch}.zip")
     } else {

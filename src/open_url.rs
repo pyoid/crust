@@ -37,10 +37,8 @@ pub fn parse(url: &str) -> Option<OpenRequest> {
 /// Linux only: a second launch hands its folder to the running app.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn workspace_link(workspace: &std::path::Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-
     let mut link = String::from("pi-gpui://open?workspace=");
-    for &byte in workspace.as_os_str().as_bytes() {
+    for &byte in workspace.to_string_lossy().as_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
             link.push(byte as char);
         } else {

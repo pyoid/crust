@@ -128,6 +128,21 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
 pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     use std::process::Command;
 
+    #[cfg(windows)]
+    {
+        // Recycle Bin through .NET; the path goes in as an argument, not spliced into the script.
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($args[0], 'OnlyErrorDialogs', 'SendToRecycleBin')"])
+            .arg(path)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if output.status.success() && !path.exists() {
+            return Ok(());
+        }
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    #[allow(unreachable_code)]
     let attempts: [(&str, &[&str]); 3] = [
         ("gio", &["trash", "--"]),
         ("kioclient", &["move"]),
@@ -161,6 +176,10 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
 
     let result = if cfg!(target_os = "macos") {
         Command::new("open").arg("-R").arg(path).spawn().map(drop)
+    } else if cfg!(windows) {
+        let mut select = std::ffi::OsString::from("/select,");
+        select.push(path);
+        Command::new("explorer").arg(select).spawn().map(drop)
     } else {
         // The freedesktop FileManager1 interface selects the file (Nautilus,
         // Dolphin, Nemo, Thunar…); otherwise just open its folder.
@@ -205,6 +224,12 @@ pub fn open_in_editor(path: &std::path::Path) {
             command.arg("-t");
         }
         command.arg(path).spawn().map(drop)
+    } else if cfg!(windows) {
+        match on_path("zed.exe") {
+            true => Command::new("zed").arg(path).spawn().map(drop),
+            // `start "" <path>` opens it with its associated app.
+            false => Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop),
+        }
     } else {
         // Zed's CLI is `zed`, or `zeditor` in some distributions' packages.
         match ["zed", "zeditor"]
@@ -228,10 +253,8 @@ fn on_path(program: &str) -> bool {
 
 /// `file://` URI with the bytes that need it percent-encoded.
 fn file_uri(path: &std::path::Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-
     let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
+    for &byte in path.to_string_lossy().as_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
             uri.push(byte as char);
         } else {

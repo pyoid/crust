@@ -4942,7 +4942,9 @@ impl Render for HubView {
 /// Minimize, maximize and close, when the app draws its own frame (Linux
 /// without server-side decorations). The window manager draws them otherwise.
 fn render_window_controls(window: &Window) -> Option<AnyElement> {
-    if !matches!(
+    // Windows hides its native caption buttons under our title bar, so draw ours there too.
+    if !cfg!(windows)
+        && !matches!(
         window.window_decorations(),
         gpui::Decorations::Client { .. }
     ) {
