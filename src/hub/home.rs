@@ -873,7 +873,7 @@ impl HubView {
 
 /// `text` cut to `max` characters with an ellipsis; gpui's truncate needs a
 /// fixed width these flexible cards do not have.
-fn shorten(text: &str, max: usize) -> String {
+pub(super) fn shorten(text: &str, max: usize) -> String {
     let mut chars = text.chars();
     let head: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() { format!("{}…", head.trim_end()) } else { head }

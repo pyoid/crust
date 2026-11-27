@@ -2676,7 +2676,8 @@ impl HubView {
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.commit_rename(cx)))
                     .child(input)
                     .into_any_element(),
-                None => Label::new(row.title.clone())
+                // Ends on an ellipsis instead of being clipped mid-letter.
+                None => Label::new(home::shorten(&row.title, 26))
                     .color(if row.hidden {
                         Color::Placeholder
                     } else {
