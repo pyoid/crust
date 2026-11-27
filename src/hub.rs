@@ -2232,19 +2232,19 @@ impl HubView {
                 this.open_settings(&OpenSettings, window, cx);
             },
         ));
-        let providers = item("app-menu-providers", "Providers and Usage", None).on_click(
+        let providers = item("app-menu-providers", "Providers and usage", None).on_click(
             cx.listener(|this, _, window, cx| {
                 this.app_menu = None;
                 this.open_providers(&OpenProviders, window, cx);
             }),
         );
-        let welcome = item("app-menu-welcome", "Welcome Tour", None).on_click(cx.listener(
+        let welcome = item("app-menu-welcome", "Welcome tour", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
                 this.start_onboarding(cx);
             },
         ));
-        let updates = item("app-menu-updates", "Check for Updates", None).on_click(cx.listener(
+        let updates = item("app-menu-updates", "Check for updates", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
                 AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
@@ -3011,7 +3011,7 @@ impl HubView {
             gpui::PromptLevel::Warning,
             &question,
             Some("Closing stops the runs. The sessions themselves are kept."),
-            &["Close All", "Cancel"],
+            &["Close all", "Cancel"],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -3349,7 +3349,7 @@ impl HubView {
             pi::CheckError::Unsupported { installation } => {
                 actions = actions
                     .child(
-                        Button::new("setup-app-update", "Check for Updates")
+                        Button::new("setup-app-update", "Check for updates")
                             .icon(IconName::Refresh)
                             .style(ButtonStyle::Tinted(TintColor::Accent))
                             .on_click(|_, _, cx| {
