@@ -7,7 +7,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use futures::channel::{mpsc, oneshot};
@@ -343,7 +342,7 @@ impl PluginRegistry {
             self.start(plugin_id, cx);
         }
         eprintln!(
-            "pi-gpui: loaded {} plugin(s): {}",
+            "windowpane: loaded {} plugin(s): {}",
             self.plugins.len(),
             self.plugins
                 .iter()
@@ -353,7 +352,7 @@ impl PluginRegistry {
         );
         if !errors.is_empty() {
             for error in &errors {
-                eprintln!("pi-gpui: plugin not loaded: {error}");
+                eprintln!("windowpane: plugin not loaded: {error}");
             }
             cx.emit(PluginEvent::Notify {
                 message: format!("Plugins not loaded: {}", errors.join("; ")),
@@ -612,14 +611,14 @@ impl PluginRegistry {
                 .map(|text| SharedString::from(text.to_string()))
         };
         let (Some(id), Some(call_id)) = (text("id"), text("callId")) else {
-            eprintln!("pi-gpui: plugin {plugin_id}: a prompt needs an id and a callId");
+            eprintln!("windowpane: plugin {plugin_id}: a prompt needs an id and a callId");
             return;
         };
         let form = match is_form.then(|| PromptForm::parse(params)).transpose() {
             Ok(form) => form.map(Arc::new),
             Err(error) => {
                 // The plugin's tool is waiting: tell it the form will not show.
-                eprintln!("pi-gpui: plugin {plugin_id}: {error}");
+                eprintln!("windowpane: plugin {plugin_id}: {error}");
                 let params = json!({ "id": id, "cancelled": true, "error": error });
                 self.send(
                     plugin_id,
@@ -933,7 +932,7 @@ impl PluginRegistry {
             return;
         };
         let spawned = resolved.and_then(|(program, args)| {
-            let mut command = Command::new(&program);
+            let mut command = crate::platform::command(&program);
             command
                 .args(&args)
                 .current_dir(&plugin.dir)
@@ -943,7 +942,7 @@ impl PluginRegistry {
         });
         match spawned {
             Ok((process, receiver)) => {
-                eprintln!("pi-gpui: started plugin {plugin_id}");
+                eprintln!("windowpane: started plugin {plugin_id}");
                 let initialize = json!({
                     "method": "initialize",
                     "params": {
@@ -1014,7 +1013,7 @@ impl PluginRegistry {
                     }
                 }
                 JsonlMessage::Malformed(line) => {
-                    eprintln!("pi-gpui: plugin {plugin_id} wrote non-JSON: {line}");
+                    eprintln!("windowpane: plugin {plugin_id} wrote non-JSON: {line}");
                 }
                 JsonlMessage::Exited {
                     status,
@@ -1099,7 +1098,7 @@ impl PluginRegistry {
                     .retain(|prompt| !(prompt.plugin_id == *plugin_id && prompt.id == id));
             }
             "log" => eprintln!(
-                "pi-gpui: plugin {plugin_id}: {}",
+                "windowpane: plugin {plugin_id}: {}",
                 params["message"].as_str().unwrap_or_default()
             ),
             // Unknown methods are ignored so the protocol can grow.
@@ -1137,7 +1136,7 @@ impl PluginRegistry {
         };
         plugin.state = PluginState::Stopped;
         let name = plugin.name.clone();
-        eprintln!("pi-gpui: plugin {plugin_id} exited ({status:?})");
+        eprintln!("windowpane: plugin {plugin_id} exited ({status:?})");
         if status.is_some_and(|status| !status.success()) {
             let details = stderr_tail.lines().last().unwrap_or_default().to_string();
             self.notify(
@@ -1148,7 +1147,7 @@ impl PluginRegistry {
     }
 
     fn notify(&mut self, message: String, cx: &mut Context<Self>) {
-        eprintln!("pi-gpui: {message}");
+        eprintln!("windowpane: {message}");
         cx.emit(PluginEvent::Notify {
             message,
             color: Color::Error,

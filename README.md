@@ -8,9 +8,9 @@
 ## Install on Windows
 
 1. Install pi (needs Node.js): `npm install -g @earendil-works/pi-coding-agent`
-2. Download `windowpane-*-windows-x86_64.zip` from [Releases](../../releases), unzip it anywhere and run `pi-gpui.exe`.
+2. Download `windowpane-*-windows-x86_64.zip` from [Releases](../../releases), unzip it anywhere and run `windowpane.exe`.
 
-Or build it yourself with Rust and the MSVC build tools: `cargo build --release`, then run `target\release\pi-gpui.exe`.
+Or build it yourself with Rust and the MSVC build tools: `cargo build --release`, then run `target\release\windowpane.exe`. To try it without touching your real setup (fresh onboarding, separate settings and pi sign-ins), run `script\scratch.ps1 -Reset`.
 
 ### What differs on Windows
 
@@ -19,6 +19,14 @@ Or build it yourself with Rust and the MSVC build tools: `cargo build --release`
 - Deleted sessions go to the Recycle Bin. "Reveal" opens Explorer, files open in Zed if `zed.exe` is on `PATH`, otherwise in their default app.
 - No single-instance handoff, and no self-update (there is nothing to update to). Grab new builds from Releases.
 - Keyboard shortcuts in the docs below say `⌘`; on Windows that is `Ctrl` where gpui maps it.
+
+### What Windowpane adds
+
+- A DeepSeek Harness-style shell: brand and **New Session** at the top of the sidebar, workspaces with their sessions, Settings at the bottom, and a centred composer with folder and model pickers.
+- Chats without a project: pick "No folder, just chat" and pi runs in the app's own `chats` folder.
+- First-run onboarding: theme (device default, light, dark), connect an account, make a first change. Every step can be skipped; **⋯ → Welcome Tour** runs it again.
+- Windowpane Light and Dark themes, a theme gallery in Settings, and a `windowpane_theme` tool so pi can add themes from any chat. They appear in the gallery without a restart.
+- A real Windows app: its own icon, and no console windows for the app or anything it starts.
 
 ### Providers and usage (Windowpane only)
 

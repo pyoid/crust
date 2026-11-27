@@ -24,6 +24,7 @@ const USAGE_EVERY_MINUTES: u32 = 5;
 
 pub enum ProvidersEvent {
     Close,
+    ModelsChanged,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +58,7 @@ pub struct ProviderUsage {
 
 enum Pending {
     List,
+    Models,
     Usage,
     Login,
     Logout(String),
@@ -88,6 +90,10 @@ pub struct ProvidersView {
     pending: HashMap<u64, Pending>,
     providers: Vec<Provider>,
     loaded: bool,
+    /// Models pi can use right now: (provider, id, name).
+    models: Vec<(String, String, String)>,
+    /// Shown inside onboarding: no page header, usage or endpoint form.
+    embedded: bool,
     usage: Vec<ProviderUsage>,
     usage_loading: bool,
     login: Option<LoginState>,
@@ -149,6 +155,8 @@ impl ProvidersView {
             pending: HashMap::new(),
             providers: Vec::new(),
             loaded: false,
+            models: Vec::new(),
+            embedded: false,
             usage: Vec::new(),
             usage_loading: false,
             login: None,
@@ -178,6 +186,7 @@ impl ProvidersView {
                         this.bridge = Some(process);
                         this.bridge_error = None;
                         this.request("list", json!({}), Pending::List);
+                        this.request("models", json!({}), Pending::Models);
                         this.request_usage(cx);
                     });
                     if started.is_err() {
@@ -204,6 +213,24 @@ impl ProvidersView {
                 }
             }
         });
+    }
+
+    pub fn models(&self) -> &[(String, String, String)] {
+        &self.models
+    }
+
+    /// Whether any provider can be used: a sign-in, a key or an environment variable.
+    pub fn has_connection(&self) -> bool {
+        self.providers.iter().any(|provider| provider.configured)
+    }
+
+    pub fn provider_name_for(&self, id: &str) -> String {
+        self.provider_name(id)
+    }
+
+    pub fn set_embedded(&mut self, embedded: bool, cx: &mut Context<Self>) {
+        self.embedded = embedded;
+        cx.notify();
     }
 
     /// The fullest usage window across providers, for the sidebar chip.
@@ -244,6 +271,7 @@ impl ProvidersView {
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.request("list", json!({}), Pending::List);
+        self.request("models", json!({}), Pending::Models);
         self.request_usage(cx);
     }
 
@@ -350,6 +378,18 @@ impl ProvidersView {
                 if let Some(list) = result.as_array() {
                     self.providers = list.iter().map(parse_provider).collect();
                     self.loaded = true;
+                }
+            }
+            Pending::Models => {
+                if let Some(list) = result.as_array() {
+                    self.models = list
+                        .iter()
+                        .map(|model| {
+                            let text = |key: &str| model[key].as_str().unwrap_or_default().to_string();
+                            (text("provider"), text("id"), text("name"))
+                        })
+                        .collect();
+                    cx.emit(ProvidersEvent::ModelsChanged);
                 }
             }
             Pending::Usage => {
@@ -1149,10 +1189,14 @@ impl Render for ProvidersView {
             ]
         } else {
             let mut body = Vec::new();
-            body.extend(self.render_usage(cx));
+            if !self.embedded {
+                body.extend(self.render_usage(cx));
+            }
             body.push(self.render_subscriptions(cx));
             body.push(self.render_api_keys(cx));
-            body.push(self.render_endpoint(cx));
+            if !self.embedded {
+                body.push(self.render_endpoint(cx));
+            }
             body
         };
         div()
@@ -1169,8 +1213,8 @@ impl Render for ProvidersView {
                     .w_full()
                     .max_w(px(920.))
                     .px(px(32.))
-                    .py(px(32.))
-                    .child(self.render_header(cx))
+                    .py(px(if self.embedded { 0. } else { 32. }))
+                    .when(!self.embedded, |this| this.child(self.render_header(cx)))
                     .children(self.notice.as_ref().map(|(text, color)| {
                         div().pt(px(16.)).child(
                             h_flex()
@@ -1435,7 +1479,7 @@ fn spawn_bridge(
             .map_err(|error| format!("Could not write the provider bridge: {error}"))?;
     }
     let node = pi::find_executable("node").ok_or("Node.js was not found. pi needs it too.")?;
-    let mut command = std::process::Command::new(&node);
+    let mut command = crate::platform::command(&node);
     command
         .arg(&path)
         .arg(&root)

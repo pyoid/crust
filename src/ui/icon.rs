@@ -42,6 +42,16 @@ macro_rules! icons {
 }
 
 icons! {
+    AppWindow => "app_window",
+    CirclePlus => "circle_plus",
+    FolderPlus => "folder_plus",
+    MessageSquare => "message_square",
+    Monitor => "monitor",
+    Moon => "moon",
+    Settings => "settings",
+    Sliders => "sliders",
+    ShieldCheck => "shield_check",
+    Sun => "sun",
     ArrowUp => "arrow_up",
     Archive => "archive",
     Check => "check",

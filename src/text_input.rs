@@ -421,7 +421,7 @@ impl TextInput {
                 AttachmentKind::File
             };
             let linked = attachments::link_file(path).unwrap_or_else(|error| {
-                eprintln!("pi-gpui: could not link {}: {error}", path.display());
+                eprintln!("windowpane: could not link {}: {error}", path.display());
                 path.clone()
             });
             let name = path
@@ -1049,7 +1049,7 @@ impl TextInput {
                         let label = self.image_label();
                         self.insert_attachment(label, path, AttachmentKind::Image, cx);
                     }
-                    Err(error) => eprintln!("pi-gpui: could not save the pasted image: {error}"),
+                    Err(error) => eprintln!("windowpane: could not save the pasted image: {error}"),
                 }
                 return;
             }
@@ -1633,7 +1633,7 @@ impl Element for TextElement {
                 window,
                 cx,
             ) {
-                eprintln!("pi-gpui: failed to paint input text: {error}");
+                eprintln!("windowpane: failed to paint input text: {error}");
             }
         }
         if focus_handle.is_focused(window)

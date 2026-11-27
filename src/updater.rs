@@ -8,7 +8,7 @@
 //! Network and file work runs in background threads through tools that are
 //! always present (`curl`, plus `ditto` and `plutil` on macOS, `tar` on
 //! Linux), so no HTTP stack is linked. Updates only run from an installed app
-//! (`Pi GPUI.app` on macOS, `pi-gpui.app/` from the tarball on Linux);
+//! (`Windowpane.app` on macOS, `pi-gpui.app/` from the tarball on Linux);
 //! development builds never check.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::pi::Version;
 
-pub const REPOSITORY: &str = "bytesbay/pi-gpui";
+pub const REPOSITORY: &str = "pyoid/windowpane";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(15);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -209,7 +209,7 @@ impl AutoUpdater {
 
     fn finish(&mut self, status: UpdateStatus, cx: &mut Context<Self>) {
         if let UpdateStatus::Failed(error) = &status {
-            eprintln!("pi-gpui: update check failed: {error}");
+            eprintln!("windowpane: update check failed: {error}");
         }
         if std::mem::take(&mut self.manual) {
             self.report(status.clone(), cx);
@@ -273,7 +273,7 @@ impl AutoUpdater {
             "while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {cleanup}{launch}",
             pid = std::process::id(),
         );
-        let spawned = Command::new("/bin/sh")
+        let spawned = crate::platform::command("/bin/sh")
             .arg("-c")
             .arg(script)
             .stdin(std::process::Stdio::null())
@@ -320,7 +320,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
         {
             Ok(compat) => compat,
             Err(error) => {
-                eprintln!("pi-gpui: skipping {} ({error})", release.version);
+                eprintln!("windowpane: skipping {} ({error})", release.version);
                 continue;
             }
         };
@@ -332,10 +332,10 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
 }
 
 fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
-    let output = Command::new("curl")
+    let output = crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "30"])
         .args(["-H", "Accept: application/vnd.github+json"])
-        .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
+        .args(["-H", &format!("User-Agent: windowpane/{current}")])
         .arg(url)
         .output()
         .map_err(|error| format!("could not run curl: {error}"))?;
@@ -419,7 +419,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&cache);
     std::fs::create_dir_all(&cache).map_err(|error| error.to_string())?;
     let archive = cache.join("update.archive");
-    run(Command::new("curl")
+    run(crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "900", "-o"])
         .arg(&archive)
         .arg(&release.url))?;
@@ -427,7 +427,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return stage_linux(release, bundle, &archive, &unpacked, &cache);
     }
-    run(Command::new("ditto")
+    run(crate::platform::command("ditto")
         .arg("-x")
         .arg("-k")
         .arg(&archive)
@@ -444,14 +444,14 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     let version = plist_value(&plist, "CFBundleShortVersionString")?;
     if identifier != BUNDLE_ID || Version::find_in(&version) != Some(release.version) {
         return Err(format!(
-            "the download is not Pi GPUI {} ({identifier} {version})",
+            "the download is not Windowpane {} ({identifier} {version})",
             release.version
         ));
     }
 
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
-    run(Command::new("ditto").arg(&app).arg(&staged)).map_err(|error| {
+    run(crate::platform::command("ditto").arg(&app).arg(&staged)).map_err(|error| {
         format!(
             "could not write next to the app in {} ({error}); move the app to a folder you can write to",
             bundle.parent().map_or_else(String::new, |parent| parent.display().to_string())
@@ -471,28 +471,28 @@ fn stage_linux(
     cache: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(unpacked).map_err(|error| error.to_string())?;
-    run(Command::new("tar")
+    run(crate::platform::command("tar")
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(unpacked))?;
     let app = unpacked.join("pi-gpui.app");
     let binary = app.join("bin/pi-gpui");
-    let output = Command::new(&binary)
+    let output = crate::platform::command(&binary)
         .arg("--version")
         .output()
         .map_err(|error| format!("the download has no working app: {error}"))?;
     let reported = String::from_utf8_lossy(&output.stdout);
     if Version::find_in(&reported) != Some(release.version) {
         return Err(format!(
-            "the download is not Pi GPUI {} ({})",
+            "the download is not Windowpane {} ({})",
             release.version,
             reported.trim()
         ));
     }
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
-    run(Command::new("cp").arg("-a").arg(&app).arg(&staged)).map_err(|error| {
+    run(crate::platform::command("cp").arg("-a").arg(&app).arg(&staged)).map_err(|error| {
         format!(
             "could not write next to the app in {} ({error})",
             bundle
@@ -536,7 +536,7 @@ fn staged_path(bundle: &Path) -> Result<PathBuf, String> {
 }
 
 fn plist_value(plist: &Path, key: &str) -> Result<String, String> {
-    let output = Command::new("plutil")
+    let output = crate::platform::command("plutil")
         .args(["-extract", key, "raw", "-o", "-"])
         .arg(plist)
         .output()
@@ -556,7 +556,7 @@ fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
-/// `…/Pi GPUI.app` when running from a bundle; on Linux the install folder
+/// `…/Windowpane.app` when running from a bundle; on Linux the install folder
 /// from the release tarball (`…/pi-gpui.app/bin/pi-gpui`). A binary a distro
 /// package put in `/usr/bin` is not one: its package manager updates it.
 fn running_bundle() -> Option<PathBuf> {

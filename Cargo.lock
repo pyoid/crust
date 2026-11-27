@@ -3571,26 +3571,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "pi-gpui"
-version = "0.2.11"
-dependencies = [
- "base64 0.23.1",
- "block",
- "futures",
- "gpui",
- "image",
- "libc",
- "objc",
- "pulldown-cmark",
- "raw-window-handle",
- "regex",
- "serde_json",
- "syntect",
- "two-face",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6066,6 +6046,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
+name = "windowpane"
+version = "0.2.11"
+dependencies = [
+ "base64 0.23.1",
+ "block",
+ "futures",
+ "gpui",
+ "image",
+ "libc",
+ "objc",
+ "pulldown-cmark",
+ "raw-window-handle",
+ "regex",
+ "serde_json",
+ "syntect",
+ "two-face",
+ "unicode-segmentation",
+ "winresource",
+]
+
+[[package]]
 name = "windows"
 version = "0.57.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6527,6 +6528,16 @@ checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
 dependencies = [
  "cfg-if",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e287ced0f21cd11f4035fe946fd3af145f068d1acb708afd248100f89ec7432d"
+dependencies = [
+ "toml 0.9.8",
+ "version_check",
 ]
 
 [[package]]

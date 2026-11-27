@@ -126,12 +126,12 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
 /// them the file stays where it is.
 #[cfg(not(target_os = "macos"))]
 pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
-    use std::process::Command;
+    
 
     #[cfg(windows)]
     {
         // Recycle Bin through .NET; the path goes in as an argument, not spliced into the script.
-        let output = Command::new("powershell")
+        let output = crate::platform::command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command",
                 "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($args[0], 'OnlyErrorDialogs', 'SendToRecycleBin')"])
             .arg(path)
@@ -149,7 +149,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
         ("trash-put", &["--"]),
     ];
     for (program, args) in attempts {
-        let mut command = Command::new(program);
+        let mut command = crate::platform::command(program);
         command.args(args).arg(path);
         if program == "kioclient" {
             command.arg("trash:/");
@@ -172,19 +172,19 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
 
 /// Shows the file in Finder, or in the file manager on Linux.
 pub fn reveal_in_file_manager(path: &std::path::Path) {
-    use std::process::Command;
+    
 
     let result = if cfg!(target_os = "macos") {
-        Command::new("open").arg("-R").arg(path).spawn().map(drop)
+        crate::platform::command("open").arg("-R").arg(path).spawn().map(drop)
     } else if cfg!(windows) {
         let mut select = std::ffi::OsString::from("/select,");
         select.push(path);
-        Command::new("explorer").arg(select).spawn().map(drop)
+        crate::platform::command("explorer").arg(select).spawn().map(drop)
     } else {
         // The freedesktop FileManager1 interface selects the file (Nautilus,
         // Dolphin, Nemo, Thunar…); otherwise just open its folder.
         let uri = file_uri(path);
-        let selected = Command::new("gdbus")
+        let selected = crate::platform::command("gdbus")
             .args([
                 "call",
                 "--session",
@@ -203,21 +203,21 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
             Ok(())
         } else {
             let folder = path.parent().unwrap_or(path);
-            Command::new("xdg-open").arg(folder).spawn().map(drop)
+            crate::platform::command("xdg-open").arg(folder).spawn().map(drop)
         }
     };
     if let Err(error) = result {
-        eprintln!("pi-gpui: could not reveal {}: {error}", path.display());
+        eprintln!("windowpane: could not reveal {}: {error}", path.display());
     }
 }
 
 /// Opens a file in Zed when it is installed, otherwise in the default editor.
 pub fn open_in_editor(path: &std::path::Path) {
-    use std::process::Command;
+    
 
     let result = if cfg!(target_os = "macos") {
         let zed = std::path::Path::new("/Applications/Zed.app");
-        let mut command = Command::new("open");
+        let mut command = crate::platform::command("open");
         if zed.exists() {
             command.arg("-a").arg(zed);
         } else {
@@ -226,9 +226,9 @@ pub fn open_in_editor(path: &std::path::Path) {
         command.arg(path).spawn().map(drop)
     } else if cfg!(windows) {
         match on_path("zed.exe") {
-            true => Command::new("zed").arg(path).spawn().map(drop),
+            true => crate::platform::command("zed").arg(path).spawn().map(drop),
             // `start "" <path>` opens it with its associated app.
-            false => Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop),
+            false => crate::platform::command("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop),
         }
     } else {
         // Zed's CLI is `zed`, or `zeditor` in some distributions' packages.
@@ -236,12 +236,12 @@ pub fn open_in_editor(path: &std::path::Path) {
             .into_iter()
             .find(|program| on_path(program))
         {
-            Some(zed) => Command::new(zed).arg(path).spawn().map(drop),
-            None => Command::new("xdg-open").arg(path).spawn().map(drop),
+            Some(zed) => crate::platform::command(zed).arg(path).spawn().map(drop),
+            None => crate::platform::command("xdg-open").arg(path).spawn().map(drop),
         }
     };
     if let Err(error) = result {
-        eprintln!("pi-gpui: could not open {}: {error}", path.display());
+        eprintln!("windowpane: could not open {}: {error}", path.display());
     }
 }
 
@@ -402,4 +402,19 @@ pub async fn pick_folders(prompt: &str) -> Result<Option<Vec<std::path::PathBuf>
         let _: () = msg_send![panel, beginWithCompletionHandler: &*block];
     }
     Ok(done_rx.await.unwrap_or(None))
+}
+
+/// `Command::new` that never opens a console window on Windows. The app has
+/// no console of its own, so each console program (node, git, cmd) would
+/// otherwise get a fresh window.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }

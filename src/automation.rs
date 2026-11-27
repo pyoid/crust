@@ -47,7 +47,7 @@ pub fn start(window: AnyWindowHandle, cx: &mut App) {
     let Some(folder) = folder() else {
         return;
     };
-    eprintln!("pi-gpui: automation commands from {}", folder.display());
+    eprintln!("windowpane: automation commands from {}", folder.display());
     cx.spawn(async move |cx| {
         let (command, done) = (folder.join("command"), folder.join("done"));
         loop {

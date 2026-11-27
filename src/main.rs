@@ -1,3 +1,5 @@
+// A GUI app: no console window on Windows (child processes get none either, see platform::command).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
@@ -46,10 +48,9 @@ actions!(
 );
 
 fn main() {
-    #[cfg(target_os = "macos")]
     migrate_data_directory();
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("pi-gpui {}", env!("CARGO_PKG_VERSION"));
+        println!("windowpane {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     // Release tooling: the pi versions this build supports, as JSON.
@@ -57,14 +58,12 @@ fn main() {
         println!("{}", pi::compatibility_json());
         return;
     }
-    #[cfg(windows)]
-    hide_own_console();
     // Usage: pi-gpui [workspace | pi-gpui://link]. A workspace is added to
     // the sidebar and a new session is opened in it. Linux link handlers pass
     // the link as the argument (resources/pi-gpui.desktop).
     let initial_link = std::env::args()
         .nth(1)
-        .filter(|argument| argument.starts_with("pi-gpui:"));
+        .filter(|argument| argument.starts_with("pi-gpui:") || argument.starts_with("windowpane:"));
     let initial_workspace = std::env::args_os()
         .nth(1)
         .filter(|_| initial_link.is_none())
@@ -72,11 +71,11 @@ fn main() {
         .map(|path| match path.canonicalize() {
             Ok(path) if path.is_dir() => path,
             Ok(path) => {
-                eprintln!("pi-gpui: {} is not a directory", path.display());
+                eprintln!("windowpane: {} is not a directory", path.display());
                 std::process::exit(1);
             }
             Err(error) => {
-                eprintln!("pi-gpui: {}: {error}", path.display());
+                eprintln!("windowpane: {}: {error}", path.display());
                 std::process::exit(1);
             }
         });
@@ -122,7 +121,7 @@ fn main() {
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         cx.on_action(|_: &About, cx| {
-            cx.open_url("https://github.com/bytesbay/pi-gpui");
+            cx.open_url("https://github.com/pyoid/windowpane");
         });
         cx.on_action(|_: &Quit, cx| cx.quit());
         updater::AutoUpdater::init(cx);
@@ -143,7 +142,7 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Draw our own title bar; macOS keeps the traffic lights.
             titlebar: Some(TitlebarOptions {
-                title: Some("Pi GPUI".into()),
+                title: Some("Windowpane".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(12.), px(11.))),
             }),
@@ -151,7 +150,7 @@ fn main() {
             // (window_frame.rs); app_id matches the .desktop file for the icon.
             window_decorations: (!cfg!(target_os = "macos"))
                 .then_some(gpui::WindowDecorations::Client),
-            app_id: Some("pi-gpui".into()),
+            app_id: Some("windowpane".into()),
             ..Default::default()
         };
 
@@ -160,7 +159,7 @@ fn main() {
         }) {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("pi-gpui: failed to open a window: {error:#}");
+                eprintln!("windowpane: failed to open a window: {error:#}");
                 cx.quit();
                 return;
             }
@@ -178,7 +177,7 @@ fn main() {
             }
         });
         if let Err(error) = focused {
-            eprintln!("pi-gpui: failed to focus the window: {error:#}");
+            eprintln!("windowpane: failed to focus the window: {error:#}");
         }
         #[cfg(all(debug_assertions, target_os = "macos"))]
         automation::start(window.into(), cx);
@@ -202,19 +201,25 @@ fn main() {
     });
 }
 
-/// The app was called "Pi GPU UI" before; keep its projects and settings.
-#[cfg(target_os = "macos")]
+/// Keeps projects and settings across renames: "Pi GPU UI", then "Pi GPUI",
+/// now Windowpane. Moves the newest old folder into place once.
 fn migrate_data_directory() {
-    let Some(home) = sessions::home_directory() else {
+    let Some(new) = sessions::app_data_directory() else {
         return;
     };
-    let support = home.join("Library/Application Support");
-    let (old, new) = (support.join("pi-gpu-ui"), support.join("pi-gpui"));
-    if old.is_dir()
-        && !new.exists()
-        && let Err(error) = std::fs::rename(&old, &new)
-    {
-        eprintln!("pi-gpui: could not move {}: {error}", old.display());
+    if new.exists() {
+        return;
+    }
+    let Some(parent) = new.parent() else {
+        return;
+    };
+    for old in ["pi-gpui", "pi-gpu-ui"].map(|name| parent.join(name)) {
+        if old.is_dir() {
+            if let Err(error) = std::fs::rename(&old, &new) {
+                eprintln!("windowpane: could not move {}: {error}", old.display());
+            }
+            return;
+        }
     }
 }
 
@@ -223,20 +228,20 @@ fn app_menus() -> Vec<Menu> {
     use crate::text_input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     vec![
         Menu {
-            name: "Pi GPUI".into(),
+            name: "Windowpane".into(),
             items: vec![
-                MenuItem::action("About Pi GPUI", About),
+                MenuItem::action("About Windowpane", About),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", hub::OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Pi GPUI", Hide),
+                MenuItem::action("Hide Windowpane", Hide),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Pi GPUI", Quit),
+                MenuItem::action("Quit Windowpane", Quit),
             ],
         },
         Menu {
@@ -285,27 +290,4 @@ fn app_menus() -> Vec<Menu> {
             ],
         },
     ]
-}
-
-/// Started from Explorer, the console window is ours alone: hide it, but keep
-/// it so pi, git and plugins inherit it instead of each opening a new one.
-/// Started from a terminal, it is the user's and stays as it is.
-#[cfg(windows)]
-fn hide_own_console() {
-    unsafe extern "system" {
-        fn GetConsoleWindow() -> *mut std::ffi::c_void;
-        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
-    }
-    let mut pids = [0u32; 2];
-    // SAFETY: plain Win32 calls; the buffer outlives the call.
-    unsafe {
-        let window = GetConsoleWindow();
-        if !window.is_null() && GetConsoleProcessList(pids.as_mut_ptr(), 2) == 1 {
-            ShowWindow(window, 0); // SW_HIDE
-        }
-    }
 }

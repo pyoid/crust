@@ -15,14 +15,14 @@ use crate::ui::Theme;
 use crate::ui::user_theme::{self, UserTheme};
 
 pub const THEME_SYSTEM: &str = "system";
-pub const THEME_DARK: &str = "Ayu Dark";
-pub const THEME_LIGHT: &str = "Ayu Light";
+pub const THEME_DARK: &str = "Windowpane Dark";
+pub const THEME_LIGHT: &str = "Windowpane Light";
 const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
+const DEFAULT_FILE: &str = r#"// Windowpane settings.
 //
 // This file is the source of truth: the app applies changes as soon as it is
 // saved, and the Settings page (⌘, or Ctrl+,) writes here too.
@@ -177,7 +177,7 @@ impl UserThemes {
         self.stamp = stamp;
         (self.themes, self.errors) = user_theme::load_dir(&self.directory);
         for error in &self.errors {
-            eprintln!("pi-gpui: theme not loaded: {error}");
+            eprintln!("windowpane: theme not loaded: {error}");
         }
         true
     }
@@ -238,7 +238,7 @@ fn load_bundled_fonts(cx: &mut App) {
         ),
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("pi-gpui: could not load the bundled fonts: {error}");
+        eprintln!("windowpane: could not load the bundled fonts: {error}");
     }
 }
 
@@ -251,7 +251,7 @@ pub fn init(cx: &mut App) {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Err(error) = std::fs::write(&path, DEFAULT_FILE) {
-            eprintln!("pi-gpui: could not create {}: {error}", path.display());
+            eprintln!("windowpane: could not create {}: {error}", path.display());
         }
     }
     cx.set_global(Settings::default());
@@ -312,7 +312,7 @@ fn reload_if_changed(cx: &mut App) {
                 .any(|name| *name == settings.buffer_font_family.as_ref());
             if !installed {
                 eprintln!(
-                    "pi-gpui: code font \"{}\" is not installed; using {FALLBACK_BUFFER_FONT}",
+                    "windowpane: code font \"{}\" is not installed; using {FALLBACK_BUFFER_FONT}",
                     settings.buffer_font_family
                 );
                 settings.buffer_font_family = FALLBACK_BUFFER_FONT.into();
@@ -326,7 +326,7 @@ fn reload_if_changed(cx: &mut App) {
             }
         }
         Err(error) => {
-            eprintln!("pi-gpui: {}: {error}", path.display());
+            eprintln!("windowpane: {}: {error}", path.display());
             file.error = Some(error);
         }
     }
@@ -348,9 +348,11 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
     let name = Settings::get(cx).theme.clone();
     let mut theme_error = None;
     let theme = match name.as_str() {
-        THEME_SYSTEM => Theme::ayu(system_is_dark),
-        THEME_DARK => Theme::ayu(true),
-        THEME_LIGHT => Theme::ayu(false),
+        THEME_SYSTEM => Theme::windowpane(system_is_dark),
+        THEME_DARK => Theme::windowpane(true),
+        THEME_LIGHT => Theme::windowpane(false),
+        "Ayu Dark" => Theme::ayu(true),
+        "Ayu Light" => Theme::ayu(false),
         name => match cx
             .global::<UserThemes>()
             .themes
@@ -362,7 +364,7 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
                 theme_error = Some(format!(
                     "No theme \"{name}\" in the themes folder; following the system appearance."
                 ));
-                Theme::ayu(system_is_dark)
+                Theme::windowpane(system_is_dark)
             }
         },
     };

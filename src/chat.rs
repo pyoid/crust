@@ -906,7 +906,7 @@ impl ChatView {
         match spawned {
             Ok((process, receiver)) => {
                 eprintln!(
-                    "pi-gpui: started pi in {} ({})",
+                    "windowpane: started pi in {} ({})",
                     self.workspace.display(),
                     self.session_file.as_deref().map_or_else(
                         || "new session".to_string(),
@@ -935,7 +935,7 @@ impl ChatView {
                     "Could not start {}: {error}",
                     self.installation.executable.display()
                 );
-                eprintln!("pi-gpui: {message}");
+                eprintln!("windowpane: {message}");
                 self.connection = Connection::Failed(message);
             }
         }
@@ -985,6 +985,26 @@ impl ChatView {
             }
         }
 
+        let message = message.to_string();
+        self.send_message(&message, cx);
+    }
+
+    /// Sends a prompt typed somewhere else (the home composer), after
+    /// switching to `model` when one was picked there.
+    pub fn send_initial(
+        &mut self,
+        message: &str,
+        model: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((provider, id)) = model {
+            self.switching_model = true;
+            self.send_all([json!({ "type": "set_model", "provider": provider, "modelId": id })]);
+        }
+        self.send_message(message, cx);
+    }
+
+    fn send_message(&mut self, message: &str, cx: &mut Context<Self>) {
         let steering = self.running;
         let mut command = json!({ "type": "prompt", "message": message });
         if steering {
@@ -1372,7 +1392,7 @@ impl ChatView {
             }
             "set_model" => {
                 if let Some(model) = ModelInfo::from_value(data) {
-                    eprintln!("pi-gpui: switched model to {}/{}", model.provider, model.id);
+                    eprintln!("windowpane: switched model to {}/{}", model.provider, model.id);
                     self.model = Some(model);
                 }
                 // The new model may support other thinking levels.
@@ -2335,7 +2355,7 @@ impl ChatView {
 
     fn push_notice(&mut self, tone: Tone, text: String) {
         if tone != Tone::Info {
-            eprintln!("pi-gpui: {text}");
+            eprintln!("windowpane: {text}");
         }
         if !text.trim().is_empty() {
             self.rows.push(Row::Notice { tone, text });

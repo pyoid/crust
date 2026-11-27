@@ -231,6 +231,8 @@ async function addEndpoint({ provider, name, baseUrl, key }) {
 const handlers = {
 	list,
 	usage,
+	models: async () =>
+		(await runtime.getAvailable()).map((model) => ({ provider: model.provider, id: model.id, name: model.name ?? model.id })),
 	addEndpoint,
 	login: ({ id, provider, type }) => login(id, provider, type),
 	logout: async ({ provider }) => {

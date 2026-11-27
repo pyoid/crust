@@ -81,7 +81,7 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
                 "bmp"
             });
             std::fs::write(&source, &image.bytes)?;
-            let converted = std::process::Command::new("sips")
+            let converted = crate::platform::command("sips")
                 .args(["-s", "format", "png"])
                 .arg(&source)
                 .arg("--out")

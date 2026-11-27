@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -188,7 +188,7 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
 
 #[cfg(windows)]
 fn process_is_alive(pid: u64) -> bool {
-    Command::new("tasklist")
+    crate::platform::command("tasklist")
         .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
         .stderr(Stdio::null())
         .output()
@@ -197,7 +197,7 @@ fn process_is_alive(pid: u64) -> bool {
 
 #[cfg(not(windows))]
 fn process_is_alive(pid: u64) -> bool {
-    Command::new("kill")
+    crate::platform::command("kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -235,7 +235,7 @@ pub fn relative_age(modified: SystemTime) -> String {
     let seconds = modified.elapsed().map_or(0, |elapsed| elapsed.as_secs());
     match seconds {
         0..60 => "now".to_string(),
-        60..3_600 => format!("{}m", seconds / 60),
+        60..3_600 => format!("{}min", seconds / 60),
         3_600..86_400 => format!("{}h", seconds / 3_600),
         _ => format!("{}d", seconds / 86_400),
     }
@@ -263,18 +263,18 @@ pub fn home_directory() -> Option<PathBuf> {
 /// elsewhere.
 pub fn app_data_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        return Some(home_directory()?.join("Library/Application Support/pi-gpui"));
+        return Some(home_directory()?.join("Library/Application Support/windowpane"));
     }
-    Some(xdg_directory("XDG_CONFIG_HOME", ".config")?.join("pi-gpui"))
+    Some(xdg_directory("XDG_CONFIG_HOME", ".config")?.join("windowpane"))
 }
 
 /// Downloads that can be thrown away: `~/Library/Caches/pi-gpui` on macOS,
 /// `$XDG_CACHE_HOME/pi-gpui` (`~/.cache/pi-gpui`) elsewhere.
 pub fn app_cache_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        return Some(home_directory()?.join("Library/Caches/pi-gpui"));
+        return Some(home_directory()?.join("Library/Caches/windowpane"));
     }
-    Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("pi-gpui"))
+    Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("windowpane"))
 }
 
 /// An XDG base directory; relative values are ignored, as the spec says.

@@ -215,6 +215,90 @@ impl Theme {
 }
 
 impl Theme {
+    /// Windowpane's own themes: neutral bluish greys, hairline borders and one
+    /// blue accent, the visual language of DeepSeek Harness's design platform.
+    pub fn windowpane(dark: bool) -> Self {
+        let colors = if dark {
+            ThemeColors {
+                title_bar_background: hex(0x151517ff),
+                title_bar_inactive_background: hex(0x151517ff),
+                panel_background: hex(0x1b1b1cff),
+                editor_background: hex(0x151517ff),
+                elevated_surface_background: hex(0x232324ff),
+                element_background: hex(0x2c2c2eff),
+                element_hover: hex(0xffffff14),
+                element_active: hex(0xffffff1f),
+                element_selected: hex(0xffffff1a),
+                ghost_element_hover: hex(0xffffff14),
+                ghost_element_active: hex(0xffffff1f),
+                ghost_element_selected: hex(0xffffff1a),
+                border: hex(0xffffff1f),
+                border_variant: hex(0xffffff12),
+                border_focused: hex(0x7aaaffff),
+                text: hex(0xf9fafbff),
+                text_muted: hex(0xcfd3d6ff),
+                text_placeholder: hex(0x81858cff),
+                text_disabled: hex(0x61666bff),
+                text_accent: hex(0x7aaaffff),
+                icon: hex(0xcfd3d6ff),
+                icon_muted: hex(0x81858cff),
+                icon_disabled: hex(0x61666bff),
+                icon_accent: hex(0x7aaaffff),
+                error: hex(0xf25a5aff),
+                error_background: hex(0x3a1a1cff),
+                warning: hex(0xf5a524ff),
+                warning_background: hex(0x3a2a12ff),
+                success: hex(0x4ade80ff),
+                success_background: hex(0x16301fff),
+                info: hex(0x7aaaffff),
+                info_background: hex(0x1a2540ff),
+                code_block_background: hex(0x1b1b1cff),
+                syntax: SyntaxColors::github_dark(),
+            }
+        } else {
+            ThemeColors {
+                title_bar_background: hex(0xffffffff),
+                title_bar_inactive_background: hex(0xffffffff),
+                panel_background: hex(0xf9fafbff),
+                editor_background: hex(0xffffffff),
+                elevated_surface_background: hex(0xffffffff),
+                element_background: hex(0xf1f3f5ff),
+                element_hover: hex(0x2631480f),
+                element_active: hex(0x2631481f),
+                element_selected: hex(0x26314817),
+                ghost_element_hover: hex(0x2631480f),
+                ghost_element_active: hex(0x2631481f),
+                ghost_element_selected: hex(0x26314817),
+                border: hex(0x0000001f),
+                border_variant: hex(0x00000014),
+                border_focused: hex(0x4176e6ff),
+                text: hex(0x0f1115ff),
+                text_muted: hex(0x61666bff),
+                text_placeholder: hex(0xadb2b8ff),
+                text_disabled: hex(0xadb2b8ff),
+                text_accent: hex(0x4176e6ff),
+                icon: hex(0x0f1115ff),
+                icon_muted: hex(0x81858cff),
+                icon_disabled: hex(0xadb2b8ff),
+                icon_accent: hex(0x4176e6ff),
+                error: hex(0xe5484dff),
+                error_background: hex(0xfdececff),
+                warning: hex(0xc2410cff),
+                warning_background: hex(0xfff4e0ff),
+                success: hex(0x16a34aff),
+                success_background: hex(0xe8f7eeff),
+                info: hex(0x4176e6ff),
+                info_background: hex(0xeaf1ffff),
+                code_block_background: hex(0xf5f6f8ff),
+                syntax: SyntaxColors::github_light(),
+            }
+        };
+        Self {
+            name: SharedString::new_static(if dark { "Windowpane Dark" } else { "Windowpane Light" }),
+            colors,
+        }
+    }
+
     /// The built-in Ayu themes, derived the way pi-gui derives its Ayu preset.
     pub fn ayu(dark: bool) -> Self {
         let mut theme = super::pi_gui_theme::theme("ayu", dark);

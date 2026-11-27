@@ -61,7 +61,10 @@ actions!(
     ]
 );
 
+mod home;
 mod search;
+
+use home::HomeState;
 
 /// ⌘1…⌘9: the n-th open session tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -296,10 +299,13 @@ struct WorkspaceEntry {
 
 impl WorkspaceEntry {
     fn new(path: PathBuf, expanded: bool) -> Self {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
+        let name = if home::is_chats_directory(&path) {
+            "Chats".to_string()
+        } else {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        };
         Self {
             path,
             name: name.into(),
@@ -353,6 +359,8 @@ pub struct HubView {
     providers: Entity<ProvidersView>,
     /// The Providers page replaces the main area while open.
     providers_open: bool,
+    /// The home composer and onboarding.
+    home: HomeState,
     /// Session search (⌘⇧F); kept when hidden, so it comes back as it was.
     search: Option<search::SearchPage>,
     /// The search page replaces the main area.
@@ -459,11 +467,11 @@ impl HubView {
                     let current = updater.read(cx).current_version();
                     this.notice = match result {
                         UpdateStatus::UpToDate | UpdateStatus::Idle => Some((
-                            format!("Pi GPUI {current} is up to date."),
+                            format!("Windowpane {current} is up to date."),
                             Color::Default,
                         )),
                         UpdateStatus::Ready(version) => Some((
-                            format!("Pi GPUI {version} is ready: use \"Restart to update\" in the title bar."),
+                            format!("Windowpane {version} is ready: use \"Restart to update\" in the title bar."),
                             Color::Default,
                         )),
                         UpdateStatus::Failed(error) => {
@@ -508,9 +516,12 @@ impl HubView {
                 this.providers_open = false;
                 cx.notify();
             }
+            ProvidersEvent::ModelsChanged => cx.notify(),
         })
         .detach();
+        let home = HomeState::new(cx);
         let mut this = Self {
+            home,
             providers,
             providers_open: false,
             workspaces: Vec::new(),
@@ -595,7 +606,7 @@ impl HubView {
         if let Some(previous) = updated_from {
             this.notice = Some((
                 format!(
-                    "Updated to Pi GPUI {} (from {previous}).",
+                    "Updated to Windowpane {} (from {previous}).",
                     env!("CARGO_PKG_VERSION")
                 ),
                 Color::Default,
@@ -685,7 +696,7 @@ impl HubView {
                 match result {
                     Ok(installation) => {
                         eprintln!(
-                            "pi-gpui: reloading open sessions with pi {}",
+                            "windowpane: reloading open sessions with pi {}",
                             installation.version
                         );
                         let version = installation.version;
@@ -706,7 +717,7 @@ impl HubView {
                         this.check_pi_updates(cx);
                     }
                     Err(error) => {
-                        eprintln!("pi-gpui: {error}");
+                        eprintln!("windowpane: {error}");
                         this.installation = InstallationState::Failed(error);
                     }
                 }
@@ -788,7 +799,7 @@ impl HubView {
                 match result {
                     Ok(installation) => {
                         eprintln!(
-                            "pi-gpui: using pi {} from {}",
+                            "windowpane: using pi {} from {}",
                             installation.version,
                             installation.executable.display()
                         );
@@ -804,7 +815,7 @@ impl HubView {
                         }
                     }
                     Err(error) => {
-                        eprintln!("pi-gpui: {error}");
+                        eprintln!("windowpane: {error}");
                         this.installation = InstallationState::Failed(error);
                     }
                 }
@@ -892,6 +903,11 @@ impl HubView {
                 match selection {
                     Ok(Some(paths)) => {
                         for path in paths {
+                            // The home composer starts its next chat in the folder just opened.
+                            if this.active_chat.is_none() {
+                                this.home.workspace =
+                                    Some(path.canonicalize().unwrap_or_else(|_| path.clone()));
+                            }
                             this.add_workspace(path, cx);
                         }
                         this.save(cx);
@@ -1662,7 +1678,7 @@ impl HubView {
         let write = cx.background_spawn(async move { write_atomically(&state_path, &state) });
         self._save_task = cx.spawn(async move |this, cx| {
             if let Err(error) = write.await {
-                eprintln!("pi-gpui: saving workspaces failed: {error}");
+                eprintln!("windowpane: saving workspaces failed: {error}");
                 this.update(cx, |this, cx| {
                     this.notice = Some((
                         format!("Could not save the project list: {error}"),
@@ -1700,6 +1716,7 @@ impl HubView {
         }
         v_flex()
             .size_full()
+            .child(self.render_sidebar_top(cx))
             .child(
                 div()
                     .id("sidebar-scroll")
@@ -1742,7 +1759,12 @@ impl HubView {
         };
         let body = v_flex()
             .size_full()
-            .child(self.render_dock_header(side, cx))
+            .when(
+                !(side == DockSide::Left
+                    && self.docks.dock(side).active == Some(PanelKind::Sessions)
+                    && self.docks.dock(side).panels.len() == 1),
+                |this| this.child(self.render_dock_header(side, cx)),
+            )
             .child(v_flex().flex_1().min_h(px(0.)).child(content));
         let handle = div()
             .id(match side {
@@ -2204,6 +2226,12 @@ impl HubView {
                 this.open_providers(&OpenProviders, window, cx);
             }),
         );
+        let welcome = item("app-menu-welcome", "Welcome Tour", None).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.app_menu = None;
+                this.start_onboarding(cx);
+            },
+        ));
         let updates = item("app-menu-updates", "Check for Updates", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
@@ -2211,10 +2239,10 @@ impl HubView {
                 cx.notify();
             },
         ));
-        let about = item("app-menu-about", "About Pi GPUI", None).on_click(cx.listener(
+        let about = item("app-menu-about", "About Windowpane", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
-                cx.open_url("https://github.com/bytesbay/pi-gpui");
+                cx.open_url("https://github.com/pyoid/windowpane");
                 cx.notify();
             },
         ));
@@ -2240,6 +2268,7 @@ impl HubView {
                         }))
                         .child(settings)
                         .child(providers)
+                        .child(welcome)
                         .child(updates)
                         .child(about)
                         .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
@@ -2366,11 +2395,7 @@ impl HubView {
         } else {
             None
         };
-        let (chevron, folder) = if entry.expanded {
-            (IconName::ChevronDown, IconName::FolderOpen)
-        } else {
-            (IconName::ChevronRight, IconName::Folder)
-        };
+        let folder = IconName::Folder;
 
         let row_actions = h_flex()
             .gap(px(2.))
@@ -2401,22 +2426,12 @@ impl HubView {
             );
 
         let header = ListItem::new(workspace_id("workspace"))
-            .start_slot(
-                h_flex()
-                    .gap(px(4.))
-                    .child(
-                        Icon::new(chevron)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(Icon::new(folder).size(IconSize::Small).color(Color::Muted)),
-            )
-            .child(
-                Label::new(entry.name.clone())
-                    .size(LabelSize::Small)
-                    .weight(FontWeight::MEDIUM)
-                    .truncate(),
-            )
+            .start_slot(Icon::new(folder).size(IconSize::Small).color(if entry.expanded {
+                Color::Accent
+            } else {
+                Color::Muted
+            }))
+            .child(Label::new(entry.name.clone()).truncate())
             .when_some(status, |this, status| this.end_slot(status))
             .end_hover_slot(row_actions)
             .tooltip(Tooltip::text(path.display().to_string()))
@@ -2648,13 +2663,10 @@ impl HubView {
                     .child(input)
                     .into_any_element(),
                 None => Label::new(row.title.clone())
-                    .size(LabelSize::Small)
-                    .color(if is_active {
-                        Color::Default
-                    } else if row.hidden {
+                    .color(if row.hidden {
                         Color::Placeholder
                     } else {
-                        Color::Muted
+                        Color::Default
                     })
                     .truncate()
                     .into_any_element(),
@@ -2734,9 +2746,8 @@ impl HubView {
         };
 
         let item = ListItem::new(row.id.clone())
-            .indent_level(1)
             .toggle_state(is_active)
-            .start_slot(div().w(px(12.)).flex().justify_center().child(marker))
+            .start_slot(div().w(px(16.)).flex().justify_center().child(marker))
             .child(title)
             .on_click(on_click);
         item.when_some(row.age.clone(), |item, age| {
@@ -3133,14 +3144,12 @@ impl HubView {
     }
 
     fn render_installation_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
         let footer = v_flex()
             .flex_none()
             .gap(px(6.))
             .px(px(12.))
             .py(px(8.))
-            .border_t_1()
-            .border_color(colors.border_variant);
+            .child(self.render_sidebar_settings(cx));
         match &self.installation {
             InstallationState::Checking => footer.child(
                 h_flex()
@@ -3151,13 +3160,11 @@ impl HubView {
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
                 let buttons = self.render_update_buttons(cx);
-                footer.child(h_flex().child(self.render_usage_chip(cx))).child(
-                    h_flex()
-                        .gap(px(6.))
-                        .child(self.render_pi_version(installation, untested))
-                        .child(div().flex_1())
-                        .children(buttons),
-                )
+                // Quiet when all is well; pi's version is in the Settings row's tooltip.
+                let _ = (installation, untested);
+                footer.when(!buttons.is_empty(), |footer| {
+                    footer.child(h_flex().gap(px(6.)).child(div().flex_1()).children(buttons))
+                })
             }
             InstallationState::Failed(error) => {
                 let (color, label) = match error {
@@ -3197,7 +3204,7 @@ impl HubView {
                 IconName::Terminal,
                 Color::Muted,
                 "Install pi to get started".to_string(),
-                "Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
+                "Windowpane is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
             ),
             pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => (
                 IconName::Warning,
@@ -3214,7 +3221,7 @@ impl HubView {
                 Color::Accent,
                 format!("pi {}.{} is newer than this app", installation.version.major, installation.version.minor),
                 format!(
-                    "This version of Pi GPUI supports pi {}.x. A newer app version may support pi {}.",
+                    "This version of Windowpane supports pi {}.x. A newer app version may support pi {}.",
                     pi::MIN_PI.major,
                     installation.version.major
                 ),
@@ -3640,49 +3647,6 @@ impl HubView {
             )
         };
 
-        let theme_options = [
-            (settings::THEME_SYSTEM, "System"),
-            (settings::THEME_LIGHT, "Ayu Light"),
-            (settings::THEME_DARK, "Ayu Dark"),
-        ];
-        // A segmented control, as in Zed's settings.
-        let theme_control = h_flex()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded(px(7.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.element_background)
-            .children(theme_options.into_iter().map(|(value, label)| {
-                let selected = current.theme == value;
-                div()
-                    .id(ElementId::Name(format!("theme-{value}").into()))
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(5.))
-                    .border_1()
-                    .cursor_pointer()
-                    .when(selected, |this| {
-                        this.bg(colors.elevated_surface_background)
-                            .border_color(colors.border)
-                    })
-                    .when(!selected, |this| {
-                        this.border_color(gpui::transparent_black())
-                            .hover(|style| style.bg(colors.ghost_element_hover))
-                    })
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        settings::set(cx, "theme", json!(value));
-                    }))
-                    .child(Label::new(label).size(LabelSize::Small).color(if selected {
-                        Color::Default
-                    } else {
-                        Color::Muted
-                    }))
-            }))
-            .into_any_element();
-
         let user_themes = cx.global::<settings::UserThemes>();
         let themes_directory = user_themes.directory.clone();
         let theme_names: Vec<SharedString> = user_themes
@@ -3744,14 +3708,12 @@ impl HubView {
                         }))
                 }))
         });
+        let _ = custom_chips;
         let custom_control = h_flex()
-            .flex_wrap()
-            .justify_end()
-            .gap(px(6.))
-            .children(custom_chips)
+            .gap(px(4.))
             .child(
-                Button::new("new-theme", "New theme")
-                    .icon(IconName::Plus)
+                Button::new("new-theme", "From template")
+                    .size(ButtonSize::Compact)
                     .on_click(
                         cx.listener(|this, _, _, cx| match settings::create_theme_file() {
                             Ok((path, name)) => {
@@ -3778,6 +3740,24 @@ impl HubView {
             )
             .into_any_element();
         let themes_label = sessions::display_path(&settings::themes_directory());
+        let new_theme_tile = v_flex()
+            .id("new-theme-tile")
+            .w(px(198.))
+            .h(px(146.))
+            .p(px(6.))
+            .child(
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .child(Icon::new(IconName::Plus).size(IconSize::Small).color(Color::Muted))
+                    .child(Label::new("New theme").size(LabelSize::Small).color(Color::Muted))
+                    .child(custom_control),
+            );
         let theme_banner = (!theme_problems.is_empty()).then(|| {
             v_flex()
                 .mt(px(8.))
@@ -3934,19 +3914,28 @@ impl HubView {
                     .child(header)
                     .children(error_banner)
                     .child(group("Appearance".into()))
-                    .child(row(
-                        "Theme".into(),
-                        "System follows the system light or dark mode and switches between the two Ayu themes.".into(),
-                        theme_control,
-                    ))
-                    .child(row(
-                        "Your themes".into(),
-                        format!(
-                            "JSON files in {themes_label}. Six colors are enough; Zed themes work too. Edits apply on save."
-                        )
-                        .into(),
-                        custom_control,
-                    ))
+                    .child(
+                        v_flex()
+                            .gap(px(4.))
+                            .pt(px(8.))
+                            .child(Label::new("Theme"))
+                            .child(
+                                Label::new(format!(
+                                    "Pick a look, or ask pi in any chat: \"make me a theme called Ocean\". New themes appear here at once. Files live in {themes_label}."
+                                ))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .pt(px(12.))
+                            .pb(px(8.))
+                            .children(home::theme_gallery(cx))
+                            .child(new_theme_tile),
+                    )
                     .children(theme_banner)
                     .child(group("Fonts".into()))
                     .child(row(
@@ -4184,34 +4173,6 @@ impl HubView {
         cx.notify();
     }
 
-    fn render_pi_version(&self, installation: &Installation, untested: bool) -> AnyElement {
-        h_flex()
-            .id("pi-version")
-            .gap(px(6.))
-            .child(Indicator::dot(if untested {
-                Color::Warning
-            } else {
-                Color::Success
-            }))
-            .child(
-                Label::new(if untested {
-                    format!("pi {} · not tested yet", installation.version)
-                } else {
-                    format!("pi {}", installation.version)
-                })
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-            )
-            .when(untested, |this| {
-                this.tooltip(Tooltip::text(format!(
-                    "This app was tested with pi up to {}.{}.x. It should work; check for app updates.",
-                    pi::TESTED_PI.major,
-                    pi::TESTED_PI.minor
-                )))
-            })
-            .into_any_element()
-    }
-
     /// Buttons next to the pi version: a pi update and package updates.
     fn render_update_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut buttons = Vec::new();
@@ -4349,7 +4310,7 @@ impl HubView {
         };
         let (note, color, allowed) = match pi_updates::compatibility(latest) {
             pi_updates::PiCompatibility::Supported => (
-                "Works with this version of Pi GPUI.".to_string(),
+                "Works with this version of Windowpane.".to_string(),
                 Color::Success,
                 true,
             ),
@@ -4364,7 +4325,7 @@ impl HubView {
             ),
             pi_updates::PiCompatibility::NeedsAppUpdate => (
                 format!(
-                    "This app supports pi {}.x. Update Pi GPUI first, or wait for a version that supports pi {}.",
+                    "This app supports pi {}.x. Update Windowpane first, or wait for a version that supports pi {}.",
                     pi::MIN_PI.major,
                     latest.major
                 ),
@@ -4542,7 +4503,7 @@ impl HubView {
                 (breadcrumb, Some(status))
             }
             None => (
-                Label::new("Pi GPUI")
+                Label::new("Windowpane")
                     .size(LabelSize::Small)
                     .color(Color::Placeholder)
                     .into_any_element(),
@@ -4666,11 +4627,14 @@ impl HubView {
                     ))
                     .pr(px(10.))
                     .gap(px(12.))
-                    .children(self.render_dock_toggle(DockSide::Left, cx))
+                    .when(!self.docks.dock(DockSide::Left).open, |this| {
+                        this.children(self.render_dock_toggle(DockSide::Left, cx))
+                    })
                     .child(div().flex_1().min_w(px(0.)).flex().child(breadcrumb))
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_chip(cx))
+                    .child(self.render_usage_chip(cx))
                     .when(
                         !self.workspaces.iter().all(|entry| entry.chats.is_empty()),
                         |this| {
@@ -4780,61 +4744,12 @@ impl HubView {
                 Button::new("restart-to-update", "Restart to update")
                     .icon(IconName::Refresh)
                     .style(ButtonStyle::Tinted(TintColor::Accent))
-                    .tooltip(Tooltip::text(format!("Pi GPUI {version} is downloaded")))
+                    .tooltip(Tooltip::text(format!("Windowpane {version} is downloaded")))
                     .on_click(cx.listener(|this, _, window, cx| this.restart_to_update(window, cx)))
                     .into_any_element(),
             ),
             _ => None,
         }
-    }
-
-    fn render_placeholder(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let no_workspaces = self.workspaces.is_empty();
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .child(
-                Icon::new(if no_workspaces {
-                    IconName::Folder
-                } else {
-                    IconName::Message
-                })
-                .size(IconSize::Large)
-                .color(Color::Placeholder),
-            )
-            .child(
-                Label::new(if no_workspaces {
-                    "Add a project folder to get started"
-                } else {
-                    "Pick a session on the left or start a new one"
-                })
-                .color(Color::Muted),
-            )
-            .child(if no_workspaces {
-                h_flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("placeholder-add-workspace", "Add project")
-                            .icon(IconName::Plus)
-                            .style(ButtonStyle::Filled)
-                            .size(ButtonSize::Medium)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.prompt_add_workspace(&AddWorkspace, window, cx)
-                            })),
-                    )
-                    .child(KeyHint::new("⌘O"))
-            } else {
-                h_flex()
-                    .gap(px(6.))
-                    .child(
-                        Label::new("New session")
-                            .size(LabelSize::Small)
-                            .color(Color::Placeholder),
-                    )
-                    .child(KeyHint::new("⌘N"))
-            })
     }
 }
 
@@ -4847,6 +4762,9 @@ impl Focusable for HubView {
 impl Render for HubView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let corners = crate::window_frame::content_corners(window);
+        if self.active_chat.is_none() && std::mem::take(&mut self.home.focus) {
+            window.focus(&self.home.input.focus_handle(cx));
+        }
         if std::mem::take(&mut self.focus_active_chat) {
             match &self.active_chat {
                 Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
@@ -4928,7 +4846,7 @@ impl Render for HubView {
                     .into_any_element(),
                 None => match &self.installation {
                     InstallationState::Failed(error) => self.render_pi_setup(error, cx),
-                    _ => self.render_placeholder(cx).into_any_element(),
+                    _ => self.render_home(cx),
                 },
             }
         };
@@ -5003,7 +4921,10 @@ impl Render for HubView {
             .text_size(px(14.))
             .line_height(px(21.))
             .child(self.render_title_bar(window, cx))
-            .child(
+            .when_some(self.home.onboarding, |this, step| {
+                this.child(div().flex_1().min_h(px(0.)).child(self.render_onboarding(step, cx)))
+            })
+            .when(self.home.onboarding.is_none(), |this| this.child(
                 div()
                     .flex()
                     .flex_1()
@@ -5019,7 +4940,8 @@ impl Render for HubView {
                             .child(main),
                     )
                     .children(self.render_dock(DockSide::Right, corners, cx)),
-            )
+            ))
+            .children(self.render_home_menu(cx))
             .children(
                 self.session_menu
                     .as_ref()
@@ -5116,7 +5038,7 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
     let state: Value = match serde_json::from_slice(&bytes) {
         Ok(state) => state,
         Err(error) => {
-            eprintln!("pi-gpui: ignoring unreadable {}: {error}", path.display());
+            eprintln!("windowpane: ignoring unreadable {}: {error}", path.display());
             return Vec::new();
         }
     };

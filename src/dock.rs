@@ -30,7 +30,7 @@ impl PanelKind {
 
     pub fn title(self) -> &'static str {
         match self {
-            PanelKind::Sessions => "Projects",
+            PanelKind::Sessions => "Workspaces",
             PanelKind::Files => "Files",
             PanelKind::Diff => "Changes",
         }

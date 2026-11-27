@@ -1,5 +1,5 @@
 /**
- * Pi GPUI bridge.
+ * Windowpane bridge.
  *
  * Pi GPUI loads this file with `pi --mode rpc --extension <path>` for its
  * own pi processes only; nothing is installed. It fills two gaps in pi's RPC
@@ -19,6 +19,51 @@ type PlanLimit = { windowMinutes: number; usedPercent: number; resetsAt?: number
 
 export default function (pi: any) {
 	let limits: { provider: string; limits: PlanLimit[] } | undefined;
+
+	// Windowpane themes: the app watches this folder and lists new files in
+	// Settings → Theme at once, no restart.
+	const themesDir: string | undefined = process.env.WINDOWPANE_THEMES_DIR;
+	if (themesDir) {
+		const color = { type: "string", description: "Hex color, like #0f1115" };
+		pi.registerTool({
+			name: "windowpane_theme",
+			label: "Windowpane theme",
+			description:
+				"Create or update a color theme for the Windowpane app the user is chatting in. Six seed colors are enough; everything else is derived. The theme shows up in Settings → Theme immediately. Use it when the user asks for a new look, theme or color scheme.",
+			parameters: {
+				type: "object",
+				properties: {
+					name: { type: "string", description: "Theme name shown in Settings, e.g. Midnight" },
+					background: color,
+					text: color,
+					accent: color,
+					added: { ...color, description: "Color for added lines and success" },
+					removed: { ...color, description: "Color for removed lines and errors" },
+					warning: color,
+				},
+				required: ["name", "background", "text", "accent"],
+			},
+			async execute(_id: string, params: any) {
+				const { mkdir, writeFile } = await import("node:fs/promises");
+				const { join } = await import("node:path");
+				const hex = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
+				const theme: Record<string, string> = { name: String(params.name).trim() };
+				for (const key of ["background", "text", "accent", "added", "removed", "warning"]) {
+					if (params[key] === undefined) continue;
+					if (!hex.test(params[key])) throw new Error(`${key} must be a hex color like #1a2b3c`);
+					theme[key] = params[key];
+				}
+				const slug = theme.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "theme";
+				await mkdir(themesDir, { recursive: true });
+				const file = join(themesDir, `${slug}.json`);
+				await writeFile(file, `${JSON.stringify(theme, null, 2)}\n`);
+				return {
+					content: [{ type: "text", text: `Saved theme "${theme.name}". It is listed in Settings → Theme now; the user can pick it there.` }],
+					details: { file },
+				};
+			},
+		});
+	}
 
 	pi.registerCommand("pi-gpui-navigate", {
 		description: "Internal: used by Pi GPUI to move within the session tree",

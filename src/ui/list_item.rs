@@ -5,7 +5,7 @@ use gpui::{
 use super::label::{Label, LabelSize};
 use super::theme::{ActiveTheme as _, Color};
 
-const ROW_HEIGHT: f32 = 28.;
+const ROW_HEIGHT: f32 = 32.;
 const INDENT_WIDTH: f32 = 14.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -100,9 +100,9 @@ impl RenderOnce for ListItem {
             .gap(px(6.))
             .w_full()
             .h(px(ROW_HEIGHT))
-            .pl(px(6. + self.indent_level as f32 * INDENT_WIDTH))
+            .pl(px(10. + self.indent_level as f32 * INDENT_WIDTH))
             .pr(px(4.))
-            .rounded(px(5.))
+            .rounded(px(12.))
             .when(self.selected, |this| this.bg(colors.ghost_element_selected))
             .when(!self.selected, |this| {
                 this.hover(|style| style.bg(colors.ghost_element_hover))

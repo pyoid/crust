@@ -1,0 +1,976 @@
+//! Home: the composer shown when no session is open, chats without a
+//! project, the sidebar's brand and New Session button, and the first-run
+//! onboarding (theme, account, first change). Every step can be skipped.
+
+use super::*;
+use gpui::svg;
+
+/// Where chats without a project live. pi needs a folder to run in.
+pub(super) fn chats_directory() -> Option<PathBuf> {
+    Some(sessions::app_data_directory()?.join("chats"))
+}
+
+/// Whether `path` is the folder for chats without a project.
+pub(super) fn is_chats_directory(path: &Path) -> bool {
+    let Some(chats) = chats_directory() else {
+        return false;
+    };
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    canonical(path) == canonical(&chats)
+}
+
+fn onboarding_marker() -> Option<PathBuf> {
+    Some(sessions::app_data_directory()?.join("onboarded"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HomeMenu {
+    Workspace,
+    Model,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OnboardingStep {
+    Theme,
+    Account,
+    FirstChange,
+}
+
+pub(super) struct HomeState {
+    pub(super) input: Entity<TextInput>,
+    /// `None`: a chat without a project.
+    pub(super) workspace: Option<PathBuf>,
+    pub(super) model: Option<(String, String, String)>,
+    pub(super) menu: Option<(HomeMenu, Point<Pixels>)>,
+    pub(super) onboarding: Option<OnboardingStep>,
+    pub(super) focus: bool,
+}
+
+impl HomeState {
+    pub(super) fn new(cx: &mut Context<HubView>) -> Self {
+        let input = cx.new(|cx| TextInput::new("Describe what you want to build", cx));
+        Self {
+            input,
+            workspace: None,
+            model: None,
+            menu: None,
+            onboarding: onboarding_marker()
+                .is_some_and(|marker| !marker.exists())
+                .then_some(OnboardingStep::Theme),
+            focus: true,
+        }
+    }
+}
+
+const SUGGESTIONS: [&str; 3] = [
+    "Make me a tiny HTML page that says hello, then open it",
+    "Explain what this folder contains",
+    "Write a short README for this project",
+];
+
+impl HubView {
+    /// The home composer: what New Session shows.
+    pub(super) fn open_home(&mut self, cx: &mut Context<Self>) {
+        self.active_chat = None;
+        self.settings_page = None;
+        self.providers_open = false;
+        self.search_open = false;
+        self.home.focus = true;
+        cx.notify();
+    }
+
+    pub(super) fn send_home(&mut self, cx: &mut Context<Self>) {
+        let text = self.home.input.read(cx).submit_text().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if !matches!(self.installation, InstallationState::Ready(_)) {
+            self.notice = Some(("pi is not ready yet.".to_string(), Color::Warning));
+            cx.notify();
+            return;
+        }
+        let workspace = match self.home.workspace.clone() {
+            Some(workspace) => workspace,
+            None => match chats_directory().filter(|dir| fs::create_dir_all(dir).is_ok()) {
+                Some(dir) => dir,
+                None => {
+                    self.notice = Some((
+                        "Could not create the folder for chats.".to_string(),
+                        Color::Error,
+                    ));
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        self.add_workspace(workspace.clone(), cx);
+        self.save(cx);
+        let model = self
+            .home
+            .model
+            .as_ref()
+            .map(|(provider, id, _)| (provider.clone(), id.clone()));
+        if let Some(chat) = self.start_chat_with(&workspace, None, true, cx) {
+            chat.update(cx, |chat, cx| chat.send_initial(&text, model, cx));
+        }
+        self.home.input.update(cx, |input, cx| input.clear(cx));
+        if self.home.onboarding.is_some() {
+            self.finish_onboarding(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.home.onboarding = Some(OnboardingStep::Theme);
+        self.open_home(cx);
+    }
+
+    fn go_to_step(&mut self, step: OnboardingStep, cx: &mut Context<Self>) {
+        self.home.onboarding = Some(step);
+        let embedded = step == OnboardingStep::Account;
+        self.providers
+            .update(cx, |providers, cx| providers.set_embedded(embedded, cx));
+        if step == OnboardingStep::FirstChange {
+            self.home.focus = true;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.home.onboarding = None;
+        self.providers
+            .update(cx, |providers, cx| providers.set_embedded(false, cx));
+        if let Some(marker) = onboarding_marker() {
+            if let Some(parent) = marker.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(marker, "");
+        }
+        self.home.focus = true;
+        cx.notify();
+    }
+
+    // ---- Sidebar ----------------------------------------------------------
+
+    pub(super) fn render_sidebar_top(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let home_open = self.active_chat.is_none()
+            && self.settings_page.is_none()
+            && !self.providers_open
+            && !self.search_open;
+        let showing_hidden = !self.show_hidden.is_empty();
+        v_flex()
+            .flex_none()
+            .px(px(8.))
+            .gap(px(8.))
+            // Logo row: mark and name, the collapse toggle at the end.
+            .child(
+                h_flex()
+                    .h(px(52.))
+                    .pl(px(8.))
+                    .gap(px(8.))
+                    .child(mark(22., colors.text))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(18.))
+                            .line_height(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Windowpane"),
+                    )
+                    .child(
+                        IconButton::new("sidebar-collapse", IconName::PanelLeft)
+                            .tooltip(Tooltip::with_keys("Hide sidebar", "⌘B"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_dock_open(DockSide::Left, false, cx)
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id("new-session")
+                    .h(px(38.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.elevated_surface_background)
+                    .when(home_open, |this| this.bg(colors.ghost_element_selected))
+                    .justify_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.ghost_element_hover))
+                    .child(Icon::new(IconName::CirclePlus).size(IconSize::Small))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("New Session"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_home(cx))),
+            )
+            // Section header: label, then search, filter and add folder.
+            .child(
+                h_flex()
+                    .h(px(36.))
+                    .mt(px(6.))
+                    .pl(px(8.))
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.))
+                            .text_color(colors.text_muted)
+                            .child("Workspaces"),
+                    )
+                    .child(
+                        IconButton::new("sidebar-search", IconName::Search)
+                            .tooltip(Tooltip::with_keys("Search sessions", "⌘⇧F"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_session_search(&SearchSessions, window, cx)
+                            })),
+                    )
+                    .child(
+                        IconButton::new("sidebar-filter", IconName::Sliders)
+                            .toggle_state(showing_hidden)
+                            .tooltip(Tooltip::text(if showing_hidden {
+                                "Hide hidden sessions"
+                            } else {
+                                "Show hidden sessions"
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.show_hidden.is_empty() {
+                                    this.show_hidden =
+                                        this.workspaces.iter().map(|entry| entry.path.clone()).collect();
+                                } else {
+                                    this.show_hidden.clear();
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        IconButton::new("sidebar-add-folder", IconName::FolderPlus)
+                            .tooltip(Tooltip::with_keys("Add a workspace folder", "⌘O"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.prompt_add_workspace(&AddWorkspace, window, cx)
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_sidebar_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        h_flex()
+            .id("sidebar-settings")
+            .h(px(32.))
+            .px(px(8.))
+            .mx(px(-4.))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(self.settings_page.is_some(), |this| {
+                this.bg(colors.ghost_element_selected)
+            })
+            .hover(|style| style.bg(colors.ghost_element_hover))
+            .when_some(
+                match &self.installation {
+                    InstallationState::Ready(installation) => Some(installation.version),
+                    _ => None,
+                },
+                |this, version| this.tooltip(Tooltip::text(format!("Settings · pi {version}"))),
+            )
+            .child(Icon::new(IconName::Settings).size(IconSize::Small))
+            .child(Label::new("Settings"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings(&OpenSettings, window, cx)
+            }))
+            .into_any_element()
+    }
+
+    // ---- Home composer ----------------------------------------------------
+
+    pub(super) fn render_home(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let first_change = self.home.onboarding == Some(OnboardingStep::FirstChange);
+        let workspace_label: SharedString = match &self.home.workspace {
+            Some(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+                .into(),
+            None => "No folder, just chat".into(),
+        };
+        let model_label: SharedString = match &self.home.model {
+            Some((_, _, name)) => name.clone().into(),
+            None => "Default model".into(),
+        };
+        let has_text = !self.home.input.read(cx).text().trim().is_empty();
+
+        let chip = |id: &'static str, icon: IconName, label: SharedString, menu: HomeMenu, cx: &mut Context<Self>| {
+            let open = self.home.menu.is_some_and(|(open, _)| open == menu);
+            h_flex()
+                .id(id)
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded(px(10.))
+                .cursor_pointer()
+                .bg(colors.element_background)
+                .when(open, |this| this.bg(colors.element_active))
+                .hover(|style| style.bg(colors.element_hover))
+                .child(Icon::new(icon).size(IconSize::Small))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let position = event.position();
+                    this.home.menu = match this.home.menu {
+                        Some((open, _)) if open == menu => None,
+                        _ => Some((menu, point(position.x - px(12.), position.y + px(16.)))),
+                    };
+                    cx.notify();
+                }))
+        };
+
+        let headline = h_flex()
+            .justify_center()
+            .gap(px(10.))
+            .child(mark(28., colors.text))
+            .child(
+                div()
+                    .text_size(px(26.))
+                    .line_height(px(32.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(if first_change {
+                        "Make your first change"
+                    } else {
+                        "What should we build?"
+                    }),
+            );
+
+        let send_background = if has_text {
+            colors.text_accent
+        } else {
+            colors.text_accent.opacity(0.35)
+        };
+        let card = v_flex()
+            .w_full()
+            .rounded(px(28.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .shadow_md()
+            .key_context("HomeComposer")
+            .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| this.send_home(cx)))
+            .child(
+                div()
+                    .px(px(18.))
+                    .pt(px(14.))
+                    .pb(px(4.))
+                    .min_h(px(48.))
+                    .text_size(px(15.))
+                    .line_height(px(24.))
+                    .child(self.home.input.clone()),
+            )
+            .child(
+                h_flex()
+                    .px(px(10.))
+                    .pb(px(10.))
+                    .gap(px(6.))
+                    .child(chip(
+                        "home-workspace",
+                        IconName::Folder,
+                        workspace_label,
+                        HomeMenu::Workspace,
+                        cx,
+                    ))
+                    .child(div().flex_1())
+                    .child(chip("home-model", IconName::Sparkle, model_label, HomeMenu::Model, cx))
+                    .child(
+                        div()
+                            .id("home-send")
+                            .size(px(32.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(send_background)
+                            .when(has_text, |this| this.cursor_pointer())
+                            .child(
+                                svg()
+                                    .path(IconName::ArrowUp.path())
+                                    .size(px(16.))
+                                    .text_color(gpui::white()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.send_home(cx))),
+                    ),
+            );
+
+        let mut stack = v_flex()
+            .w_full()
+            .max_w(px(720.))
+            .gap(px(20.))
+            .child(headline)
+            .child(card);
+        if first_change {
+            stack = stack
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(8.))
+                        .children(SUGGESTIONS.iter().enumerate().map(|(index, text)| {
+                            h_flex()
+                                .id(("suggestion", index))
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(colors.border_variant)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(colors.ghost_element_hover))
+                                .child(Label::new(*text).size(LabelSize::Small).color(Color::Muted))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.home.input.update(cx, |input, cx| input.set_text(*text, cx));
+                                    this.home.focus = true;
+                                    cx.notify();
+                                }))
+                        })),
+                )
+                .child(
+                    h_flex().justify_center().child(
+                        Button::new("onboarding-skip-first", "Skip, I'll explore on my own")
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
+                    ),
+                );
+        }
+
+        v_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .px(px(24.))
+            .bg(colors.editor_background)
+            .child(stack)
+            .into_any_element()
+    }
+
+    pub(super) fn render_home_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (menu, position) = self.home.menu?;
+        let colors = cx.theme().colors.clone();
+        let item = |id: SharedString, icon: Option<IconName>, label: SharedString, selected: bool| {
+            h_flex()
+                .id(id)
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(8.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .when(selected, |this| this.bg(colors.ghost_element_selected))
+                .hover(|style| style.bg(colors.ghost_element_hover))
+                .children(icon.map(|icon| Icon::new(icon).size(IconSize::Small).color(Color::Muted)))
+                .child(Label::new(label).truncate())
+        };
+        let mut list = v_flex()
+            .id("home-menu")
+            .w(px(280.))
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .p(px(6.))
+            .gap(px(2.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.home.menu = None;
+                cx.notify();
+            }));
+        match menu {
+            HomeMenu::Workspace => {
+                list = list.child(
+                    item(
+                        "home-ws-none".into(),
+                        Some(IconName::MessageSquare),
+                        "No project, just chat".into(),
+                        self.home.workspace.is_none(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.home.workspace = None;
+                        this.home.menu = None;
+                        cx.notify();
+                    })),
+                );
+                for entry in self
+                    .workspaces
+                    .iter()
+                    .filter(|entry| !is_chats_directory(&entry.path))
+                {
+                    let path = entry.path.clone();
+                    let selected = self.home.workspace.as_ref() == Some(&entry.path);
+                    list = list.child(
+                        item(
+                            format!("home-ws-{}", entry.path.display()).into(),
+                            Some(IconName::Folder),
+                            entry.name.clone(),
+                            selected,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.home.workspace = Some(path.clone());
+                            this.home.menu = None;
+                            cx.notify();
+                        })),
+                    );
+                }
+                list = list.child(
+                    item(
+                        "home-ws-open".into(),
+                        Some(IconName::FolderPlus),
+                        "Open a folder…".into(),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.home.menu = None;
+                        this.prompt_add_workspace(&AddWorkspace, window, cx);
+                    })),
+                );
+            }
+            HomeMenu::Model => {
+                let providers = self.providers.read(cx);
+                let models = providers.models().to_vec();
+                list = list.child(
+                    item(
+                        "home-model-default".into(),
+                        None,
+                        "Default model".into(),
+                        self.home.model.is_none(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.home.model = None;
+                        this.home.menu = None;
+                        cx.notify();
+                    })),
+                );
+                let mut last_provider = String::new();
+                for (provider, id, name) in models {
+                    if provider != last_provider {
+                        last_provider = provider.clone();
+                        list = list.child(
+                            div().px(px(10.)).pt(px(8.)).pb(px(2.)).child(
+                                Label::new(providers.provider_name_for(&provider))
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Placeholder),
+                            ),
+                        );
+                    }
+                    let selected = self
+                        .home
+                        .model
+                        .as_ref()
+                        .is_some_and(|(p, i, _)| *p == provider && *i == id);
+                    let choice = (provider.clone(), id.clone(), name.clone());
+                    list = list.child(
+                        item(format!("home-model-{provider}/{id}").into(), None, name.into(), selected)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.home.model = Some(choice.clone());
+                                this.home.menu = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+                if providers.models().is_empty() {
+                    list = list.child(
+                        item(
+                            "home-model-connect".into(),
+                            Some(IconName::Key),
+                            "Connect a provider…".into(),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.home.menu = None;
+                            this.open_providers(&OpenProviders, window, cx);
+                        })),
+                    );
+                }
+            }
+        }
+        Some(
+            deferred(anchored().position(position).child(list))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
+    // ---- Onboarding --------------------------------------------------------
+
+    pub(super) fn render_onboarding(&self, step: OnboardingStep, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let index = match step {
+            OnboardingStep::Theme => 0,
+            OnboardingStep::Account => 1,
+            OnboardingStep::FirstChange => 2,
+        };
+        let top = h_flex()
+            .w_full()
+            .px(px(24.))
+            .pt(px(16.))
+            .child(
+                h_flex().gap(px(6.)).children((0..3).map(|dot| {
+                    div()
+                        .h(px(6.))
+                        .w(px(if dot == index { 22. } else { 6. }))
+                        .rounded_full()
+                        .bg(if dot <= index {
+                            colors.text
+                        } else {
+                            colors.border
+                        })
+                })),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("onboarding-skip", "Skip setup")
+                    .style(ButtonStyle::Subtle)
+                    .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
+            );
+
+        let body: AnyElement = match step {
+            OnboardingStep::Theme => {
+                let current = Settings::get(cx).theme.clone();
+                v_flex()
+                    .w_full()
+                    .max_w(px(760.))
+                    .gap(px(28.))
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(mark(40., colors.text))
+                            .child(title("Welcome to Windowpane"))
+                            .child(
+                                Label::new("A window for the pi coding agent. Start by picking how it looks. You can change this any time in Settings.")
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(16.))
+                            .justify_center()
+                            .children([
+                                (settings::THEME_SYSTEM, "Device default", IconName::Monitor),
+                                (settings::THEME_LIGHT, "Light", IconName::Sun),
+                                (settings::THEME_DARK, "Dark", IconName::Moon),
+                            ]
+                            .into_iter()
+                            .map(|(value, label, icon)| {
+                                let preview = if value == settings::THEME_SYSTEM {
+                                    TilePreview::System
+                                } else {
+                                    TilePreview::Colors(
+                                        crate::ui::Theme::windowpane(value == settings::THEME_DARK).colors,
+                                    )
+                                };
+                                theme_tile(value.into(), label.into(), Some(icon), preview, current.as_str() == value, cx)
+                            })),
+                    )
+                    .child(primary_button("onboarding-next-theme", "Continue", cx).on_click(
+                        cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Account, cx)),
+                    ))
+                    .into_any_element()
+            }
+            OnboardingStep::Account => {
+                let connected = self.providers.read(cx).has_connection();
+                v_flex()
+                    .w_full()
+                    .max_w(px(920.))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .gap(px(16.))
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(title("Connect an account"))
+                            .child(
+                                Label::new("Sign in with a subscription or paste an API key. It's saved with pi, so the terminal uses it too.")
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .flex()
+                            .child(AnyView::from(self.providers.clone())),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(10.))
+                            .pb(px(20.))
+                            .child(
+                                Button::new("onboarding-back", "Back")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.go_to_step(OnboardingStep::Theme, cx)
+                                    })),
+                            )
+                            .child(
+                                primary_button(
+                                    "onboarding-next-account",
+                                    if connected { "Continue" } else { "Skip for now" },
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.go_to_step(OnboardingStep::FirstChange, cx)
+                                })),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            OnboardingStep::FirstChange => self.render_home(cx),
+        };
+
+        v_flex()
+            .size_full()
+            .bg(colors.editor_background)
+            .child(top)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .items_center()
+                    .when(step == OnboardingStep::Theme, |this| this.justify_center())
+                    .pt(px(if step == OnboardingStep::Account { 24. } else { 0. }))
+                    .px(px(24.))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+}
+
+/// The Windowpane mark: Lucide's app-window.
+pub(super) fn mark(size: f32, color: gpui::Hsla) -> impl IntoElement {
+    svg()
+        .path(IconName::AppWindow.path())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn title(text: &'static str) -> impl IntoElement {
+    div()
+        .text_size(px(26.))
+        .line_height(px(32.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
+}
+
+/// A pill button in the text color: the one action that moves you on.
+pub(super) fn primary_button(id: &'static str, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let colors = &cx.theme().colors;
+    h_flex()
+        .id(id)
+        .h(px(40.))
+        .px(px(22.))
+        .rounded_full()
+        .bg(colors.text)
+        .text_color(colors.editor_background)
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.88))
+        .child(label)
+}
+
+pub(super) enum TilePreview {
+    /// Light and dark, split on the diagonal.
+    System,
+    Colors(crate::ui::ThemeColors),
+}
+
+/// A theme choice with a small preview of the window in that theme.
+pub(super) fn theme_tile(
+    value: SharedString,
+    label: SharedString,
+    icon: Option<IconName>,
+    preview: TilePreview,
+    selected: bool,
+    cx: &mut Context<HubView>,
+) -> AnyElement {
+    let colors = cx.theme().colors.clone();
+    let draw = |theme: &crate::ui::ThemeColors| {
+        h_flex()
+            .flex_1()
+            .h_full()
+            .bg(theme.editor_background)
+            .child(
+                v_flex()
+                    .w(px(44.))
+                    .h_full()
+                    .p(px(6.))
+                    .gap(px(4.))
+                    .bg(theme.panel_background)
+                    .border_r_1()
+                    .border_color(theme.border_variant)
+                    .child(div().h(px(8.)).rounded(px(3.)).bg(theme.border))
+                    .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(theme.border_variant))
+                    .child(div().h(px(4.)).w(px(22.)).rounded_full().bg(theme.text_accent.opacity(0.6))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.))
+                    .child(div().h(px(4.)).w(px(40.)).rounded_full().bg(theme.text_placeholder))
+                    .child(
+                        h_flex()
+                            .h(px(16.))
+                            .w(px(64.))
+                            .pr(px(2.))
+                            .justify_end()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.elevated_surface_background)
+                            .child(div().size(px(10.)).rounded_full().bg(theme.text_accent)),
+                    ),
+            )
+    };
+    const WIDTH: f32 = 182.;
+    const HEIGHT: f32 = 104.;
+    let picture = div()
+        .relative()
+        .flex()
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .rounded(px(12.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(colors.border_variant);
+    let picture = match preview {
+        TilePreview::System => {
+            let light = crate::ui::Theme::windowpane(false).colors;
+            let dark = crate::ui::Theme::windowpane(true).colors;
+            // gpui has no clip paths: thin columns of the dark preview, each
+            // cut at the diagonal, draw the "/" split over the light one.
+            const STRIP: f32 = 2.;
+            let strips = (0..(WIDTH / STRIP) as usize).map(|index| {
+                let x = index as f32 * STRIP;
+                let top = HEIGHT * (1. - (x + STRIP / 2.) / WIDTH);
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(top))
+                    // One pixel of overlap hides seams at fractional display scales.
+                    .w(px(STRIP + 1.))
+                    .h(px(HEIGHT - top))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-x))
+                            .top(px(-top))
+                            .w(px(WIDTH))
+                            .h(px(HEIGHT))
+                            .flex()
+                            .child(draw(&dark)),
+                    )
+            });
+            picture.child(draw(&light)).children(strips.collect::<Vec<_>>())
+        }
+        TilePreview::Colors(theme) => picture.child(draw(&theme)),
+    };
+    let setting = value.to_string();
+    v_flex()
+        .id(ElementId::Name(format!("theme-tile:{value}").into()))
+        .w(px(198.))
+        .p(px(6.))
+        .gap(px(8.))
+        .rounded(px(18.))
+        .border_2()
+        .border_color(if selected {
+            colors.text_accent
+        } else {
+            gpui::transparent_black()
+        })
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.ghost_element_hover))
+        .child(picture)
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .px(px(4.))
+                .pb(px(2.))
+                .children(icon.map(|icon| {
+                    Icon::new(icon).size(IconSize::Small).color(if selected {
+                        Color::Accent
+                    } else {
+                        Color::Muted
+                    })
+                }))
+                .child(Label::new(label).weight(FontWeight::MEDIUM).truncate())
+                .child(div().flex_1())
+                .children(selected.then(|| {
+                    Icon::new(IconName::Check)
+                        .size(IconSize::Small)
+                        .color(Color::Accent)
+                })),
+        )
+        .on_click(move |_, _, cx| settings::set(cx, "theme", json!(setting)))
+        .into_any_element()
+}
+
+/// Built-in and user themes as tiles, for Settings.
+pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
+    let current = Settings::get(cx).theme.clone();
+    let is = |name: &str| current.eq_ignore_ascii_case(name);
+    let mut tiles = vec![
+        theme_tile(settings::THEME_SYSTEM.into(), "Device default".into(), Some(IconName::Monitor), TilePreview::System, is(settings::THEME_SYSTEM), cx),
+        theme_tile(settings::THEME_LIGHT.into(), "Light".into(), Some(IconName::Sun), TilePreview::Colors(crate::ui::Theme::windowpane(false).colors), is(settings::THEME_LIGHT), cx),
+        theme_tile(settings::THEME_DARK.into(), "Dark".into(), Some(IconName::Moon), TilePreview::Colors(crate::ui::Theme::windowpane(true).colors), is(settings::THEME_DARK), cx),
+        theme_tile("Ayu Light".into(), "Ayu Light".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(false).colors), is("Ayu Light"), cx),
+        theme_tile("Ayu Dark".into(), "Ayu Dark".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(true).colors), is("Ayu Dark"), cx),
+    ];
+    let user: Vec<(SharedString, crate::ui::ThemeColors)> = cx
+        .global::<settings::UserThemes>()
+        .themes
+        .iter()
+        .map(|theme| (theme.name.clone(), theme.theme().colors))
+        .collect();
+    for (name, colors) in user {
+        let selected = is(&name);
+        tiles.push(theme_tile(name.clone(), name, Some(IconName::Sparkle), TilePreview::Colors(colors), selected, cx));
+    }
+    tiles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chats_directory_is_recognised_however_it_is_spelled() {
+        let Some(dir) = chats_directory() else {
+            return;
+        };
+        assert!(is_chats_directory(&dir));
+        assert!(!is_chats_directory(Path::new("/definitely/not/chats")));
+    }
+}
