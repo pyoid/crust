@@ -29,7 +29,16 @@ pub(super) enum HomeMenu {
     Workspace,
     Model,
     Thinking,
+    Help,
 }
+
+/// Help menu: (label, link). Support and docs live here, not in the frame.
+const HELP_LINKS: [(&str, &str); 4] = [
+    ("What's new", "https://github.com/pyoid/windowpane/commits/windows"),
+    ("pi documentation", "https://github.com/earendil-works/pi"),
+    ("Report a problem", "https://github.com/pyoid/windowpane/issues/new"),
+    ("About Windowpane", "https://github.com/pyoid/windowpane"),
+];
 
 /// pi's thinking levels; `xhigh` and `max` only exist on some models.
 const THINKING_LEVELS: [&str; 5] = ["off", "minimal", "low", "medium", "high"];
@@ -244,6 +253,33 @@ impl HubView {
                             })),
                     ),
             )
+            .into_any_element()
+    }
+
+    pub(super) fn render_sidebar_help(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let open = self.home.menu.is_some_and(|(menu, _)| menu == HomeMenu::Help);
+        h_flex()
+            .id("sidebar-help")
+            .h(px(40.))
+            .px(px(12.))
+            .mx(px(-4.))
+            .gap(px(12.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(open, |this| this.bg(colors.ghost_element_hover))
+            .hover(|style| style.bg(colors.ghost_element_hover))
+            .child(Icon::new(IconName::Info).size(IconSize::Small))
+            .child(Label::new("Help"))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                let position = event.position();
+                this.home.menu = match this.home.menu {
+                    Some((HomeMenu::Help, _)) => None,
+                    // Opens upward from the footer.
+                    _ => Some((HomeMenu::Help, point(position.x - px(12.), position.y - px(180.)))),
+                };
+                cx.notify();
+            }))
             .into_any_element()
     }
 
@@ -702,6 +738,18 @@ impl HubView {
                             this.home.menu = None;
                             this.open_providers(&OpenProviders, window, cx);
                         })),
+                    );
+                }
+            }
+            HomeMenu::Help => {
+                for (label, url) in HELP_LINKS {
+                    list = list.child(
+                        item(format!("help-{label}").into(), None, label.into(), false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.home.menu = None;
+                                cx.open_url(url);
+                                cx.notify();
+                            })),
                     );
                 }
             }

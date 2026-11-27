@@ -3188,6 +3188,8 @@ impl HubView {
             .gap(px(6.))
             .px(px(12.))
             .py(px(8.))
+            .gap(px(2.))
+            .child(self.render_sidebar_help(cx))
             .child(self.render_sidebar_settings(cx));
         match &self.installation {
             InstallationState::Checking => footer.child(
