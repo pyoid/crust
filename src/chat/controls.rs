@@ -131,9 +131,7 @@ impl ChatView {
                 .w(px(400.))
                 .p(px(6.))
                 .rounded(px(12.))
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.elevated_surface_background)
+                .bg(crate::ui::overlay_background(&colors))
                 .shadow_lg()
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -178,7 +176,7 @@ impl ChatView {
                 );
             }
             let auto_model = Settings::get(cx).auto_model.clone();
-            list.child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.border_variant)).child(
+            list.child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.text.opacity(0.1))).child(
                 div().px(px(10.)).pb(px(4.)).child(
                     Label::new(if auto_model.is_empty() {
                         "Auto uses this chat's model. Pick another in Settings.".to_string()
@@ -288,5 +286,48 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[1].status, "pending");
         assert!(parse_tasks("").is_empty());
+    }
+}
+
+/// One plan usage window for the Overview: name, percent used, reset label.
+pub struct LimitView {
+    pub name: String,
+    pub percent: f32,
+    pub resets: Option<String>,
+}
+
+impl ChatView {
+    /// (share of the context window used, tokens in context, window size).
+    pub fn context_view(&self) -> Option<(f32, Option<u64>, Option<u64>)> {
+        let stats = self.usage_stats.as_ref()?;
+        Some((stats.context_fraction().unwrap_or(0.), stats.context_tokens, stats.context_window))
+    }
+
+    pub fn limits_view(&self) -> Vec<LimitView> {
+        self.usage_extra
+            .iter()
+            .flat_map(|extra| extra.limits.iter())
+            .map(|limit| LimitView {
+                name: match limit.window_minutes {
+                    10_080 => "Weekly".to_string(),
+                    other => {
+                        let name = super::usage::limit_name(other);
+                        let mut chars = name.chars();
+                        chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+                    }
+                },
+                percent: limit.used_percent,
+                resets: limit.resets_at.map(|at| super::reset_label(at as i64)),
+            })
+            .collect()
+    }
+
+    /// (task, status) pairs from the pinned list.
+    pub fn tasks_view(&self) -> Vec<(String, String)> {
+        self.tasks.iter().map(|task| (task.content.clone(), task.status.clone())).collect()
+    }
+
+    pub fn compact_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.compact(&super::Compact, window, cx);
     }
 }

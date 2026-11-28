@@ -72,9 +72,7 @@ impl ChatView {
             .mb(px(6.))
             .occlude()
             .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.elevated_surface_background)
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .overflow_hidden()
             .child(
@@ -201,9 +199,7 @@ impl ChatView {
                     .max_w(relative(0.92))
                     .h(relative(0.82))
                     .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
+                    .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -471,13 +467,13 @@ impl ChatView {
                 }
             },
         )
-        .size(px(14.));
+        .size(px(18.));
 
         let button = h_flex()
             .id("usage-ring")
-            .size(px(22.))
+            .size(px(32.))
             .justify_center()
-            .rounded(px(4.))
+            .rounded_full()
             .cursor_pointer()
             .when(self.usage_open, |this| {
                 this.bg(colors.ghost_element_selected)
@@ -501,12 +497,12 @@ impl ChatView {
                 .child(button)
                 .when_some(popover, |this, popover| {
                     this.child(
-                        div().absolute().top_0().left_0().child(
+                        div().absolute().top_0().right_0().child(
                             deferred(
                                 anchored()
-                                    .anchor(Corner::BottomLeft)
+                                    .anchor(Corner::BottomRight)
                                     .snap_to_window_with_margin(px(8.))
-                                    .child(div().pb(px(6.)).child(popover)),
+                                    .child(div().pb(px(8.)).child(popover)),
                             )
                             .with_priority(1),
                         ),
@@ -529,38 +525,43 @@ impl ChatView {
         let extra = self.usage_extra.clone().unwrap_or_default();
         let now = usage::now_ms();
 
-        let title = |text: &'static str| {
-            Label::new(text)
-                .size(LabelSize::Small)
-                .color(Color::Placeholder)
-                .into_any_element()
+        let heading = |text: &'static str| {
+            Label::new(text).size(LabelSize::Small).color(Color::Muted).into_any_element()
         };
         let row = |label: String, value: String| {
             h_flex()
                 .justify_between()
                 .gap(px(16.))
-                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
-                .child(Label::new(value).size(LabelSize::Small).color(Color::Muted))
+                .child(Label::new(label).color(Color::Muted))
+                .child(Label::new(value))
                 .into_any_element()
         };
-        let section = |children: Vec<AnyElement>| v_flex().gap(px(4.)).children(children);
-        let divider = || div().h(px(1.)).bg(colors.border_variant);
+        // A 6px rounded bar; gold, warning colour when nearly full.
+        let bar = |fraction: f32| {
+            let fraction = fraction.clamp(0., 1.);
+            let fill = if fraction >= 0.9 { colors.warning } else { colors.text_accent };
+            div()
+                .w_full()
+                .h(px(6.))
+                .rounded_full()
+                .bg(colors.text.opacity(0.1))
+                .child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(fill))
+                .into_any_element()
+        };
+        let divider = || div().h(px(1.)).bg(colors.text.opacity(0.1)).into_any_element();
 
-        let mut sections: Vec<AnyElement> = Vec::new();
+        let mut body: Vec<AnyElement> = Vec::new();
 
-        // Context window.
-        let headline = match (stats.context_tokens, stats.context_window) {
-            (Some(tokens), Some(window)) => format!(
-                "{:.0}% used · {} / {} tokens",
-                stats.context_fraction().unwrap_or(0.) * 100.,
-                format_tokens(tokens),
-                format_tokens(window)
-            ),
-            (None, Some(window)) => format!(
-                "Known after the next answer · {} tokens",
-                format_tokens(window)
-            ),
-            _ => "Unknown for this model".to_string(),
+        // Context window: the big number first, then the bar and what it means.
+        let fraction = stats.context_fraction();
+        let headline = match fraction {
+            Some(fraction) => format!("{:.0}% used", fraction * 100.),
+            None => "Not measured yet".to_string(),
+        };
+        let detail = match (stats.context_tokens, stats.context_window) {
+            (Some(tokens), Some(window)) => format!("{} of {} tokens", format_tokens(tokens), format_tokens(window)),
+            (None, Some(window)) => format!("{} tokens, known after the next answer", format_tokens(window)),
+            _ => "This model doesn't report its window".to_string(),
         };
         let compaction = match self.compact_at_fraction() {
             Some(at) => format!("Compacts automatically at {:.0}%", at * 100.),
@@ -569,130 +570,93 @@ impl ChatView {
             }
             None => String::new(),
         };
-        sections.push(
-            section(vec![
-                title("Context window"),
-                Label::new(headline)
-                    .weight(FontWeight::MEDIUM)
-                    .into_any_element(),
-            ])
-            .when(!compaction.is_empty(), |this| {
-                this.child(
-                    Label::new(compaction)
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                )
-            })
-            .into_any_element(),
+        body.push(heading("Context window"));
+        body.push(
+            h_flex()
+                .justify_between()
+                .items_end()
+                .child(div().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(headline))
+                .child(Label::new(detail).size(LabelSize::Small).color(Color::Muted))
+                .into_any_element(),
         );
+        body.push(bar(fraction.unwrap_or(0.)));
+        if !compaction.is_empty() {
+            body.push(Label::new(compaction).size(LabelSize::Small).color(Color::Muted).into_any_element());
+        }
 
-        // Prompt cache.
-        let mut cache_rows = Vec::new();
-        if let Some(fraction) = extra
-            .last_turn
-            .as_ref()
-            .and_then(usage::Turn::cached_fraction)
-        {
-            cache_rows.push(row(
-                "Last turn".into(),
-                format!("{:.0}% cached", fraction * 100.),
-            ));
+        // Plan usage limits, the way Claude shows them.
+        if !extra.limits.is_empty() {
+            body.push(div().h(px(8.)).into_any_element());
+            body.push(divider());
+            body.push(div().h(px(4.)).into_any_element());
+            body.push(heading("Plan usage limits"));
+            for limit in &extra.limits {
+                let name = match limit.window_minutes {
+                    10_080 => "Weekly".to_string(),
+                    other => {
+                        let name = usage::limit_name(other);
+                        let mut chars = name.chars();
+                        chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+                    }
+                };
+                let resets = limit.resets_at.map(|at| super::reset_label(at as i64)).unwrap_or_default();
+                body.push(
+                    v_flex()
+                        .gap(px(6.))
+                        .child(
+                            h_flex()
+                                .gap(px(12.))
+                                .child(div().flex_1().child(Label::new(name)))
+                                .child(Label::new(resets).size(LabelSize::Small).color(Color::Muted))
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .flex()
+                                        .justify_end()
+                                        .child(Label::new(format!("{:.0}%", limit.used_percent))),
+                                ),
+                        )
+                        .child(bar(limit.used_percent / 100.))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        // This chat.
+        body.push(div().h(px(8.)).into_any_element());
+        body.push(divider());
+        body.push(div().h(px(4.)).into_any_element());
+        body.push(heading("This chat"));
+        body.push(row("Input / output".into(), format!("{} / {}", format_tokens(stats.input), format_tokens(stats.output))));
+        body.push(row(
+            "Cache read / write".into(),
+            format!("{} / {}", format_tokens(stats.cache_read), format_tokens(stats.cache_write)),
+        ));
+        if let Some(cached) = extra.last_turn.as_ref().and_then(usage::Turn::cached_fraction) {
+            body.push(row("Last turn cached".into(), format!("{:.0}%", cached * 100.)));
         }
         if let Some(left) = extra.cache_left(now) {
-            cache_rows.push(row(
-                "Expires in".into(),
-                if left.is_zero() {
-                    "expired".to_string()
-                } else {
-                    usage::format_countdown(left)
-                },
+            body.push(row(
+                "Cache expires".into(),
+                if left.is_zero() { "Expired".to_string() } else { format!("in {}", usage::format_countdown(left)) },
             ));
         }
-        if !cache_rows.is_empty() {
-            let mut children = vec![title("Prompt cache")];
-            children.extend(cache_rows);
-            sections.push(section(children).into_any_element());
-        }
-
-        // Plan limits.
-        if !extra.limits.is_empty() {
-            let mut children = vec![title("Plan limits")];
-            for limit in &extra.limits {
-                let resets = limit
-                    .resets_at
-                    .map(|at| {
-                        format!(
-                            "resets in {}",
-                            usage::format_until(std::time::Duration::from_millis(
-                                at.saturating_sub(now)
-                            ))
-                        )
-                    })
-                    .unwrap_or_default();
-                children.push(row(
-                    format!(
-                        "{:.0}% of {}",
-                        limit.used_percent,
-                        usage::limit_name(limit.window_minutes)
-                    ),
-                    resets,
-                ));
-            }
-            sections.push(section(children).into_any_element());
-        }
-
-        // This session.
-        sections.push(
-            section(vec![
-                title("This session"),
-                row(
-                    "Input / Output".into(),
-                    format!(
-                        "{} / {}",
-                        format_tokens(stats.input),
-                        format_tokens(stats.output)
-                    ),
-                ),
-                row(
-                    "Cache read / write".into(),
-                    format!(
-                        "{} / {}",
-                        format_tokens(stats.cache_read),
-                        format_tokens(stats.cache_write)
-                    ),
-                ),
-                row(
-                    "Cost".into(),
-                    if extra.subscription {
-                        "Subscription".to_string()
-                    } else {
-                        format!("${:.2}", stats.cost)
-                    },
-                ),
-            ])
-            .into_any_element(),
-        );
-
-        let mut body = v_flex().gap(px(12.));
-        for (index, section) in sections.into_iter().enumerate() {
-            if index > 0 {
-                body = body.child(divider());
-            }
-            body = body.child(section);
-        }
+        body.push(row(
+            "Cost".into(),
+            if extra.subscription { "Included in your plan".to_string() } else { format!("${:.2}", stats.cost) },
+        ));
 
         v_flex()
             .id("usage-popover")
-            .w(px(300.))
-            .p(px(14.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.elevated_surface_background)
+            .w(px(380.))
+            .p(px(16.))
+            .gap(px(8.))
+            .rounded(px(12.))
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_usage(cx)))
-            .child(body)
+            .children(body)
             .into_any_element()
     }
 }

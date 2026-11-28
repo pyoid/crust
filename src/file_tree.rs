@@ -550,9 +550,7 @@ impl FilesPanel {
                     .w(px(190.))
                     .p(px(4.))
                     .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
+                    .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {

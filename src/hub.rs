@@ -64,6 +64,7 @@ actions!(
 
 mod experience;
 mod home;
+mod overview;
 mod palette;
 mod search;
 
@@ -373,6 +374,10 @@ pub struct HubView {
     home: HomeState,
     /// Session search (⌘⇧F); kept when hidden, so it comes back as it was.
     search: Option<search::SearchPage>,
+    /// Overview sections folded closed, and the Customize list shown.
+    overview_folded: std::collections::HashSet<String>,
+    overview_customize: bool,
+    overview_scroll: gpui::ScrollHandle,
     /// The Ctrl+K palette, while open.
     palette: Option<palette::Palette>,
     /// The search page replaces the main area.
@@ -557,6 +562,9 @@ impl HubView {
             settings_page: None,
             search: None,
             palette: None,
+            overview_folded: Default::default(),
+            overview_customize: false,
+            overview_scroll: gpui::ScrollHandle::new(),
             search_open: false,
             pending_reveal: None,
             docks,
@@ -1803,6 +1811,7 @@ impl HubView {
         let colors = cx.theme().colors.clone();
         let content = match active {
             PanelKind::Sessions => self.render_sessions_panel(cx),
+            PanelKind::Overview => self.render_overview(cx),
             PanelKind::Files => AnyView::from(self.files_panel.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
@@ -2240,9 +2249,7 @@ impl HubView {
                     .w(px(180.))
                     .p(px(4.))
                     .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
+                    .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -2263,20 +2270,16 @@ impl HubView {
         let item = |id: &'static str, label: &'static str, keys: Option<&'static str>| {
             h_flex()
                 .id(id)
-                .h(px(28.))
-                .px(px(8.))
+                .h(px(34.))
+                .px(px(12.))
                 .gap(px(8.))
-                .rounded(px(4.))
+                .rounded(px(8.))
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.element_hover))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(Label::new(label).size(LabelSize::Small)),
-                )
+                .child(div().flex_1().child(Label::new(label)))
                 .children(keys.map(KeyHint::new))
         };
-        let settings = item("app-menu-settings", "Settings", Some("⌘,")).on_click(cx.listener(
+        let experience = item("app-menu-experience", "Pi experience", None).on_click(cx.listener(
             |this, _, window, cx| {
                 this.app_menu = None;
                 this.open_settings(&OpenSettings, window, cx);
@@ -2288,7 +2291,7 @@ impl HubView {
                 this.open_providers(&OpenProviders, window, cx);
             }),
         );
-        let welcome = item("app-menu-welcome", "Welcome tour", None).on_click(cx.listener(
+        let welcome = item("app-menu-welcome", "Replay the welcome", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
                 this.start_onboarding(cx);
@@ -2312,28 +2315,27 @@ impl HubView {
         deferred(
             anchored()
                 .position(position)
-                .anchor(gpui::Corner::TopRight)
+                .anchor(gpui::Corner::BottomLeft)
+                .snap_to_window_with_margin(px(8.))
                 .child(
                     v_flex()
                         .id("app-menu")
-                        .w(px(220.))
-                        .p(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
+                        .w(px(240.))
+                        .p(px(6.))
+                        .rounded(px(12.))
+                        .bg(crate::ui::overlay_background(&colors))
                         .shadow_lg()
                         .occlude()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.app_menu = None;
                             cx.notify();
                         }))
-                        .child(settings)
                         .child(providers)
-                        .child(welcome)
+                        .child(experience)
                         .child(updates)
+                        .child(welcome)
                         .child(about)
-                        .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
+                        .child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.text.opacity(0.1)))
                         .child(quit),
                 ),
         )
@@ -2397,7 +2399,8 @@ impl HubView {
         self.save(cx);
         match kind {
             PanelKind::Files => self.refresh_files(cx),
-            PanelKind::Diff => self.refresh_diff(cx),
+            // The Overview lists changed files too.
+            PanelKind::Diff | PanelKind::Overview => self.refresh_diff(cx),
             PanelKind::Sessions => {}
         }
         cx.notify();
@@ -2424,7 +2427,8 @@ impl HubView {
             .active_chat
             .as_ref()
             .map(|chat| chat.read(cx).workspace().to_path_buf());
-        let visible = self.docks.is_visible(PanelKind::Diff);
+        let visible =
+            self.docks.is_visible(PanelKind::Diff) || self.docks.is_visible(PanelKind::Overview);
         self.diff_panel.update(cx, |panel, cx| {
             panel.set_workspace(workspace, cx);
             if visible {
@@ -2969,9 +2973,7 @@ impl HubView {
                     .w(px(220.))
                     .p(px(6.))
                     .rounded(px(12.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
+                    .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -2981,7 +2983,7 @@ impl HubView {
                     .child(rename)
                     .child(hide)
                     .children(close)
-                    .child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.border_variant))
+                    .child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.text.opacity(0.1)))
                     .child(delete),
             ),
         )
@@ -3257,6 +3259,7 @@ impl HubView {
             .py(px(8.))
             .gap(px(2.))
             .child(self.render_sidebar_help(cx))
+            .child(self.render_sidebar_more(cx))
             .child(self.render_sidebar_settings(cx));
         match &self.installation {
             InstallationState::Checking => footer.child(
@@ -4417,9 +4420,7 @@ impl HubView {
             .p(px(24.))
             .gap(px(16.))
             .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.elevated_surface_background)
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
     }
@@ -4868,20 +4869,6 @@ impl HubView {
                     .children(self.render_update_chip(cx))
                     .children(self.render_usage_chip(cx))
                     .children(self.render_dock_toggle(DockSide::Right, cx))
-                    .when(!cfg!(target_os = "macos"), |this| {
-                        this.child(
-                            IconButton::new("app-menu", IconName::Ellipsis)
-                                .toggle_state(self.app_menu.is_some())
-                                .tooltip(Tooltip::text("Settings and more"))
-                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    // Below the button, right edges roughly aligned.
-                                    let click = event.position();
-                                    this.app_menu =
-                                        Some(point(click.x + px(14.), click.y + px(18.)));
-                                    cx.notify();
-                                })),
-                        )
-                    })
                     .children(render_window_controls(window))),
             )
     }

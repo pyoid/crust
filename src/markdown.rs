@@ -411,9 +411,11 @@ impl Renderer<'_> {
                 // Zed's agent heading sizes: 1.15, 1.1, 1.05, 1, 0.95, 0.875 of the body.
                 let scale = [1.15, 1.1, 1.05, 1., 0.95, 0.875][usize::from(level - 1).min(5)];
                 let size = self.body * scale;
+                // Headings bind to what follows: more space above than below
+                // (BRAND-AND-DESIGN.md, chat rhythm).
                 div()
-                    .mt(top(if *level == 1 { 16. } else { 24. }))
-                    .mb(bottom(8.))
+                    .mt(top(if *level == 1 { 20. } else { 16. }))
+                    .mb(bottom(4.))
                     .child(
                         self.text(key.to_string(), inline)
                             .text_size(px(size), px(self.body_line.max(size * 1.3))),
@@ -422,10 +424,10 @@ impl Renderer<'_> {
             }
             Node::Code { language, text } => self.code_block(key, text, language.as_deref(), edges),
             Node::Rule => div()
-                .mt(top(PARAGRAPH_SPACING))
-                .mb(bottom(PARAGRAPH_SPACING))
+                .mt(top(8.))
+                .mb(bottom(16.))
                 .border_b_1()
-                .border_color(colors.border)
+                .border_color(colors.border_variant)
                 .into_any_element(),
             Node::Quote(children) => div()
                 .pl(px(16.))
@@ -436,6 +438,7 @@ impl Renderer<'_> {
                 .into_any_element(),
             Node::List { start, items } => div()
                 .pl(px(10.))
+                .mb(bottom(PARAGRAPH_SPACING))
                 .children(items.iter().enumerate().map(|(index, item)| {
                     let item_key = format!("{key}.{index}");
                     let bullet = match (item.task, start) {
@@ -508,12 +511,12 @@ impl Renderer<'_> {
             .group(group.clone())
             .relative()
             .w_full()
-            .mt(if edges.first { px(0.) } else { px(8.) })
+            // Only bottom spacing: the block above already leaves its gap,
+            // so a heading sits right on its code.
             .mb(if edges.last { px(0.) } else { px(12.) })
-            .p(px(8.))
+            .px(px(12.))
+            .py(px(10.))
             .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border_variant)
             .bg(colors.code_block_background)
             .child(scroller)
             .child(
@@ -595,7 +598,7 @@ impl Renderer<'_> {
                     widths[column].max(text_width(&cell.text, weight, self.body, window));
             }
         }
-        let border = colors.border;
+        let border = colors.text.opacity(0.14); // a hairline grid, quieter than control borders
         let header_background = colors.title_bar_background;
         let stripe = colors.elevated_surface_background;
 
@@ -603,7 +606,7 @@ impl Renderer<'_> {
             .flex_none()
             .border_1()
             .border_color(border)
-            .rounded(px(2.))
+            .rounded(px(8.))
             .overflow_hidden()
             .children(rows.iter().enumerate().map(|(row_index, row)| {
                 let is_header = header && row_index == 0;
@@ -623,10 +626,10 @@ impl Renderer<'_> {
                     .children((0..columns).map(|column| {
                         let cell = row.get(column).cloned().unwrap_or_default();
                         div()
-                            .w(widths[column] + px(8. + 2.))
+                            .w(widths[column] + px(16. + 2.))
                             .flex_none()
-                            .px(px(4.))
-                            .py(px(2.))
+                            .px(px(8.))
+                            .py(px(6.))
                             .when(column > 0, |this| this.border_l_1().border_color(border))
                             .child(
                                 self.text(format!("{key}.{row_index}.{column}"), &cell)
@@ -640,7 +643,7 @@ impl Renderer<'_> {
             .id(ElementId::Name(format!("{key}:table").into()))
             .flex()
             .overflow_x_scroll()
-            .mb(if edges.last { px(0.) } else { px(8.) })
+            .mb(if edges.last { px(0.) } else { px(12.) })
             .child(table);
         scroller.style().restrict_scroll_to_axis = Some(true);
         scroller.into_any_element()

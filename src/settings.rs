@@ -18,6 +18,8 @@ pub const THEME_SYSTEM: &str = "system";
 pub const THEME_DARK: &str = "Crust Dark";
 pub const THEME_LIGHT: &str = "Crust Light";
 const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
+/// Every Overview section, in the default order.
+pub const PANEL_SECTIONS: [&str; 5] = ["workspace", "context", "usage", "tasks", "changes"];
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -75,6 +77,10 @@ pub struct Settings {
     pub permission_mode: String,
     /// "provider/model" that judges tool calls in auto mode; empty: the session's model.
     pub auto_model: String,
+    /// Overview panel sections, in order: workspace, context, usage, tasks, changes.
+    pub panel_sections: Vec<String>,
+    /// "provider/model" picked most recently, for new chats from home.
+    pub last_model: String,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -92,6 +98,8 @@ impl Default for Settings {
             verbosity: "balanced".into(),
             permission_mode: "full".into(),
             auto_model: String::new(),
+            panel_sections: PANEL_SECTIONS.iter().map(|section| section.to_string()).collect(),
+            last_model: String::new(),
             plugin_values: serde_json::Map::new(),
         }
     }
@@ -136,6 +144,16 @@ impl Settings {
             verbosity: choice(value, "verbosity", &["everything", "balanced", "essentials"], defaults.verbosity),
             permission_mode: choice(value, "permission_mode", &["full", "auto", "edits", "ask", "plan"], defaults.permission_mode),
             auto_model: value["auto_model"].as_str().unwrap_or_default().trim().to_string(),
+            panel_sections: match value["panel_sections"].as_array() {
+                Some(list) => list
+                    .iter()
+                    .filter_map(|item| item.as_str())
+                    .filter(|item| PANEL_SECTIONS.contains(item))
+                    .map(str::to_string)
+                    .collect(),
+                None => defaults.panel_sections,
+            },
+            last_model: value["last_model"].as_str().unwrap_or_default().trim().to_string(),
             plugin_values: value
                 .as_object()
                 .into_iter()

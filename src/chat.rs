@@ -1040,6 +1040,13 @@ impl ChatView {
     }
 
     fn send_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        // The model you last sent with is the one home starts new chats on.
+        if let Some(model) = &self.model {
+            let key = format!("{}/{}", model.provider, model.id);
+            if crate::settings::Settings::get(cx).last_model != key {
+                crate::settings::set(cx, "last_model", json!(key));
+            }
+        }
         let steering = self.running;
         let mut command = json!({ "type": "prompt", "message": message });
         if steering {
@@ -1423,7 +1430,7 @@ impl ChatView {
                     .collect();
                 // Group by provider, keeping pi's order inside each group.
                 models.sort_by(|left, right| left.provider.cmp(&right.provider));
-                self.available_models = Some(models);
+                self.available_models = Some(tidy_models(models));
             }
             "set_model" => {
                 if let Some(model) = ModelInfo::from_value(data) {
@@ -2260,6 +2267,8 @@ impl ChatView {
             "provider": model.provider,
             "modelId": model.id,
         })]);
+        // Home starts the next chat with it.
+        crate::settings::set(cx, "last_model", json!(format!("{}/{}", model.provider, model.id)));
         cx.notify();
     }
 
@@ -3075,13 +3084,13 @@ impl ChatView {
                 provider = Some(model.provider.clone());
                 rows.push(
                     div()
-                        .px(px(8.))
-                        .pt(px(if index == 0 { 2. } else { 8. }))
-                        .pb(px(2.))
+                        .px(px(12.))
+                        .pt(px(if index == 0 { 4. } else { 12. }))
+                        .pb(px(4.))
                         .child(
-                            Label::new(model.provider.to_uppercase())
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
+                            Label::new(crate::providers::provider_label(&model.provider))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
                         )
                         .into_any_element(),
                 );
@@ -3093,40 +3102,28 @@ impl ChatView {
                 current.provider == model.provider && current.id == model.id
             });
             let selected = model.clone();
+            let is_highlighted = index == highlighted;
             rows.push(
-                ListItem::new(ElementId::Name(
-                    format!("model:{}/{}", model.provider, model.id).into(),
-                ))
-                .toggle_state(index == highlighted)
-                .start_slot(
-                    div()
-                        .w(px(14.))
-                        .flex()
-                        .justify_center()
-                        .when(is_current, |this| {
-                            this.child(
-                                Icon::new(IconName::Check)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Accent),
-                            )
-                        }),
-                )
-                .child(
-                    Label::new(model.name.clone())
-                        .size(LabelSize::Small)
-                        .truncate(),
-                )
-                .when_some(model.context_window.map(format_tokens), |this, context| {
-                    this.end_slot(
-                        Label::new(context)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select_model(selected.clone(), window, cx)
-                }))
-                .into_any_element(),
+                h_flex()
+                    .id(ElementId::Name(format!("model:{}/{}", model.provider, model.id).into()))
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(is_highlighted, |this| this.bg(colors.element_active))
+                    .when(!is_highlighted, |this| this.hover(|style| style.bg(colors.element_hover)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_model(selected.clone(), window, cx)
+                    }))
+                    .child(div().flex_1().min_w(px(0.)).child(Label::new(model.name.clone())))
+                    .children(model.context_window.map(|tokens| {
+                        Label::new(format_tokens(tokens)).size(LabelSize::Small).color(Color::Muted)
+                    }))
+                    .child(div().w(px(16.)).flex().justify_center().when(is_current, |this| {
+                        this.child(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent))
+                    }))
+                    .into_any_element(),
             );
         }
         if picker.scroll_to_highlight {
@@ -3135,43 +3132,78 @@ impl ChatView {
 
         let body = if self.available_models.is_none() {
             h_flex()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(10.))
-                .child(Spinner::new().size(IconSize::XSmall))
-                .child(LoadingLabel::new("Loading models…").size(LabelSize::Small))
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(12.))
+                .child(Spinner::new().size(IconSize::Small))
+                .child(LoadingLabel::new("Loading models…"))
                 .into_any_element()
         } else if rows.is_empty() {
             div()
-                .px(px(10.))
-                .py(px(10.))
-                .child(
-                    Label::new("No models match")
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                )
+                .px(px(12.))
+                .py(px(12.))
+                .child(Label::new("No crumbs here. Try another name.").color(Color::Muted))
                 .into_any_element()
         } else {
             div()
                 .id("model-list")
-                .max_h(px(300.))
+                .relative()
+                .max_h(px(340.))
                 .overflow_y_scroll()
                 .track_scroll(&picker.scroll)
-                .p(px(4.))
                 .children(rows)
+                .children(crate::ui::scrollbar(&picker.scroll, cx))
                 .into_any_element()
         };
 
         let current_level = self.thinking_level.clone().unwrap_or_default();
+        let thinking = (self.thinking_levels.len() > 1).then(|| {
+            // A segmented control: the levels side by side, the current one raised.
+            h_flex()
+                .p(px(4.))
+                .gap(px(2.))
+                .rounded(px(10.))
+                .bg(colors.text.opacity(0.06))
+                .children(self.thinking_levels.iter().enumerate().map(|(position, level)| {
+                    let level = level.clone();
+                    let text = thinking_label(&level);
+                    let selected = current_level == level.as_ref();
+                    div()
+                        .id(("thinking-level", position))
+                        .flex_1()
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .when(selected, |this| {
+                            this.bg(colors.elevated_surface_background)
+                                .shadow_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(colors.text)
+                        })
+                        .when(!selected, |this| {
+                            this.text_color(colors.text_muted)
+                                .hover(|style| style.text_color(colors.text))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_thinking_level(level.clone(), cx)
+                        }))
+                        .child(text)
+                }))
+        });
+
         v_flex()
             .id("model-picker")
             .key_context(MODEL_PICKER_CONTEXT)
-            .w(px(380.))
-            .mb(px(6.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.elevated_surface_background)
+            .w(px(420.))
+            .mb(px(8.))
+            .p(px(6.))
+            .gap(px(4.))
+            .rounded(px(12.))
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
             .on_action(cx.listener(Self::confirm_model))
@@ -3186,39 +3218,25 @@ impl ChatView {
                 cx.listener(|this, _, window, cx| this.close_model_picker(window, cx)),
             )
             .child(
-                div()
-                    .border_b_1()
-                    .border_color(colors.border_variant)
-                    .child(picker.filter.clone()),
+                h_flex()
+                    .h(px(40.))
+                    .pl(px(12.))
+                    .gap(px(4.))
+                    .rounded(px(8.))
+                    .bg(colors.text.opacity(0.06))
+                    .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
+                    .child(div().flex_1().child(picker.filter.clone())),
             )
             .child(body)
-            .when(self.thinking_levels.len() > 1, |this| {
+            .when_some(thinking, |this, thinking| {
                 this.child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .border_t_1()
-                        .border_color(colors.border_variant)
-                        .child(
-                            div().mr(px(4.)).child(
-                                Label::new("Thinking")
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                            ),
-                        )
-                        .children(self.thinking_levels.iter().enumerate().map(
-                            |(position, level)| {
-                                let level = level.clone();
-                                Button::new(("thinking-level", position), level.clone())
-                                    .size(ButtonSize::Compact)
-                                    .toggle_state(current_level == level.as_ref())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_thinking_level(level.clone(), cx)
-                                    }))
-                            },
-                        )),
+                    v_flex()
+                        .gap(px(6.))
+                        .px(px(6.))
+                        .pt(px(6.))
+                        .pb(px(4.))
+                        .child(div().px(px(6.)).child(Label::new("Thinking").size(LabelSize::Small).color(Color::Muted)))
+                        .child(thinking),
                 )
             })
             .into_any_element()
@@ -3280,12 +3298,12 @@ impl ChatView {
             .min_w(px(0.))
             .child(chip)
             .when_some(picker, |this, picker| {
-                // Anchored at the chip's top-left corner, opening upwards.
+                // Anchored at the chip's top-right corner, opening up and left.
                 this.child(
-                    div().absolute().top_0().left_0().child(
+                    div().absolute().top_0().right_0().child(
                         deferred(
                             anchored()
-                                .anchor(Corner::BottomLeft)
+                                .anchor(Corner::BottomRight)
                                 .snap_to_window_with_margin(px(8.))
                                 .child(picker),
                         )
@@ -3473,9 +3491,9 @@ impl ChatView {
                                     .child(self.render_attach_button(cx))
                                     .children(self.render_voice_button(cx))
                                     .child(div().flex_1())
-                                    .children(self.render_usage_ring(cx))
                                     .child(self.render_permission_chip(cx))
                                     .child(self.render_model_chip(cx))
+                                    .children(self.render_usage_ring(cx))
                                     .child(actions),
                             ),
                     ),
@@ -3660,6 +3678,43 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|age| age.as_millis() as i64)
         .unwrap_or_default()
+}
+
+/// When a usage window resets, as Claude words it: "Resets at 8:20 PM" today,
+/// "Resets Thu 2:00 AM" within the week, "Resets 12 Nov" after that.
+fn reset_label(at: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tm = local_tm(at);
+    let today = local_tm(now_ms());
+    let hour = match tm.tm_hour % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    let clock = format!("{hour}:{:02} {}", tm.tm_min, if tm.tm_hour < 12 { "AM" } else { "PM" });
+    let days_ahead = (at - now_ms()) / 86_400_000;
+    if (tm.tm_year, tm.tm_yday) == (today.tm_year, today.tm_yday) {
+        format!("Resets at {clock}")
+    } else if days_ahead < 6 {
+        format!("Resets {} {clock}", DAYS[tm.tm_wday.clamp(0, 6) as usize])
+    } else {
+        format!("Resets {} {}", tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize])
+    }
+}
+
+fn local_tm(ms: i64) -> libc::tm {
+    let seconds = (ms / 1000) as libc::time_t;
+    // SAFETY: localtime_r / localtime_s only write into the struct we pass.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        #[cfg(unix)]
+        libc::localtime_r(&seconds, &mut tm);
+        #[cfg(windows)]
+        libc::localtime_s(&mut tm, &seconds);
+        tm
+    }
 }
 
 /// Local time of a Unix ms timestamp: "14:05" today, "12 Nov 14:05" on other
@@ -4268,6 +4323,7 @@ fn thinking_label(level: &str) -> String {
     match level {
         "xhigh" => "Extra high".to_string(),
         "minimal" => "Minimal".to_string(),
+        "max" => "Max".to_string(),
         other => {
             let mut chars = other.chars();
             chars
@@ -4290,4 +4346,20 @@ fn layout_key(cx: &App) -> LayoutKey {
         settings.buffer_font_size.to_bits(),
         settings.verbosity.clone(),
     )
+}
+
+/// The picker's list: "(latest)" aliases dropped (they point at older
+/// models), the context size taken out of names ("Claude Opus 5 1M" shows as
+/// "Claude Opus 5", with 1M in its own column) and one entry per name.
+fn tidy_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    let mut seen = std::collections::HashSet::new();
+    models
+        .into_iter()
+        .filter(|model| !model.name.to_lowercase().contains("(latest)") && !model.id.ends_with("-latest"))
+        .map(|mut model| {
+            model.name = crate::providers::strip_context(&model.name).into();
+            model
+        })
+        .filter(|model| seen.insert((model.provider.clone(), model.name.to_lowercase())))
+        .collect()
 }

@@ -950,9 +950,7 @@ impl ProvidersView {
             .p(px(24.))
             .gap(px(20.))
             .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.elevated_surface_background)
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
             .child(
@@ -1862,6 +1860,44 @@ fn avatar(id: &str, name: &str, cx: &App) -> AnyElement {
             .child(name.chars().next().unwrap_or('?').to_uppercase().to_string())
             .into_any_element(),
     }
+}
+
+/// A provider id as people know it: "claude-bridge" is Claude Code,
+/// "openai-codex" ChatGPT. Unknown ids are title-cased ("my-proxy" → "My proxy").
+pub fn provider_label(id: &str) -> String {
+    let known = match id {
+        "claude-bridge" => "Claude Code",
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "openai-codex" => "ChatGPT",
+        "github-copilot" => "GitHub Copilot",
+        "openrouter" => "OpenRouter",
+        "google" | "google-gemini" => "Google",
+        "google-gemini-cli" => "Gemini CLI",
+        "google-antigravity" => "Antigravity",
+        "xai" => "xAI",
+        "groq" => "Groq",
+        "mistral" => "Mistral",
+        "deepseek" => "DeepSeek",
+        "cerebras" => "Cerebras",
+        "amazon-bedrock" => "Amazon Bedrock",
+        "azure-openai-responses" => "Azure OpenAI",
+        "vercel-ai-gateway" => "Vercel AI Gateway",
+        "zai" => "Z.ai",
+        "minimax" => "MiniMax",
+        "kimi-coding" => "Kimi",
+        "moonshotai" => "Moonshot",
+        "huggingface" => "Hugging Face",
+        "ollama" => "Ollama",
+        "lmstudio" => "LM Studio",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    let words = id.replace(['-', '_'], " ");
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
 
 /// A model as the picker shows it.

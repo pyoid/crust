@@ -134,7 +134,8 @@ impl HubView {
             .p(px(4.))
             .gap(px(4.))
             .rounded(px(12.))
-            .bg(colors.element_background)
+            // A recessed track, so the raised selection stands out.
+            .bg(colors.text.opacity(0.06))
             .children(VERBOSITY.iter().map(|(value, label, detail)| {
                 let selected = *value == current;
                 let value = *value;
@@ -201,7 +202,10 @@ impl HubView {
             (IconName::LogoDiscord, "Discord", "Create a bot in the developer portal, turn on Message Content, paste its token."),
             (IconName::LogoSlack, "Slack", "Create an app with Socket Mode, then paste its app and bot tokens."),
         ];
-        h_flex()
+        // A plain flex row stretches the cards to one height.
+        div()
+            .flex()
+            .flex_row()
             .w_full()
             .gap(px(12.))
             .children(platforms.into_iter().map(|(icon, name, how)| {

@@ -31,6 +31,7 @@ Everything is a plugin, and pi can change any of it while you work.
 - **Everything is a plugin.** Themes, settings, the agent's extra powers, chat gateways. All of it is data or a plugin, and pi can edit it while it works. The app applies changes the moment a file is saved.
 - **Pick how much pi does.** Classic pi as it ships, Everyday pi with planning and a task list, or Agentic pi with subagents.
 - **You stay in control.** Permission modes from "ask before every change" to "auto", where a model of your choice waves safe steps through.
+- **Charcoal and gold, with a little charm.** Calm enough to keep open all day, warm enough that you like opening it. See [BRAND-AND-DESIGN.md](BRAND-AND-DESIGN.md).
 
 ## Themes
 
@@ -82,6 +83,16 @@ Pick it during onboarding, at the top of Settings, from Ctrl+K, or just ask pi t
 
 Shift+Tab cycles modes, Claude Code style. Read-only commands (`ls`, `git status`, `grep`, ...) never need a prompt.
 
+### Context, limits and the Overview
+
+<img src="docs/screenshots/context.png" alt="The context popover with plan usage limits, and the Overview panel" width="900">
+
+The ring by the send button opens your context window, your plan's usage limits (with when they reset) and what this chat has used. The **Overview** panel on the right keeps the same at a glance, plus the workspace, the live task list and the files changed. Pick which sections it shows with **Customize**.
+
+### A model picker that makes sense
+
+<img src="docs/screenshots/models.png" alt="The model picker with search and a thinking level control" width="900">
+
 ### Find anything with Ctrl+K
 
 <img src="docs/screenshots/palette.png" alt="The Ctrl+K palette searching themes and settings" width="900">
@@ -91,7 +102,6 @@ One box for sessions, workspaces, actions, settings, permission modes and themes
 ### And
 
 - **Accounts the way pi does them.** Sign in with Claude Code, ChatGPT, GitHub Copilot, OpenRouter and more, or paste an API key for any provider. Usage limits are shown as rings and bars.
-- **A model picker that makes sense.** Search, real provider logos, context size in its own column, reasoning from Off to Extra high.
 - **Chats name themselves.** After your first message the session's own model gives the chat a short title.
 - **Gateways.** Talk to pi from Telegram, Discord or Slack. Every conversation is a real session in the sidebar, only people you allow get an answer, and permission questions come to the chat as yes or no.
 - **Attach and dictate.** Drop files into the composer, or press the mic for Windows voice typing.

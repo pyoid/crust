@@ -175,6 +175,14 @@ impl DiffPanel {
         cx.notify();
     }
 
+    /// The changed files, once loaded.
+    pub fn files(&self) -> Option<&[FileDiff]> {
+        match &self.state {
+            State::Loaded(changes) => Some(&changes.files),
+            _ => None,
+        }
+    }
+
     /// "3 files  +12 −4" for the panel header.
     pub fn summary(&self) -> Option<String> {
         let State::Loaded(changes) = &self.state else {

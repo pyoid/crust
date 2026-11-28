@@ -85,6 +85,8 @@ pub(super) struct HomeState {
     pub(super) menu_scroll: gpui::ScrollHandle,
     pub(super) menu: Option<(HomeMenu, Point<Pixels>)>,
     pub(super) onboarding: Option<OnboardingStep>,
+    /// Onboarding shows every theme, not just device, light and dark.
+    pub(super) more_themes: bool,
     pub(super) focus: bool,
 }
 
@@ -102,6 +104,7 @@ impl HomeState {
             focus_search: false,
             menu_scroll: gpui::ScrollHandle::new(),
             menu: None,
+            more_themes: false,
             onboarding: onboarding_marker()
                 .is_some_and(|marker| !marker.exists())
                 .then_some(OnboardingStep::Theme),
@@ -312,6 +315,23 @@ impl HubView {
             .into_any_element()
     }
 
+    /// Everything that used to sit behind the title bar's ⋯: providers, the
+    /// pi experience, updates, the welcome, about and quit.
+    pub(super) fn render_sidebar_more(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.nav_row("sidebar-more", IconName::Ellipsis, "More", None, self.app_menu.is_some(), cx)
+            .mx(px(-4.))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                let position = event.position();
+                this.app_menu = match this.app_menu {
+                    Some(_) => None,
+                    // Opens upward, left-aligned with the row.
+                    None => Some(point(px(12.), position.y - px(20.))),
+                };
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub(super) fn render_sidebar_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let version = match &self.installation {
             InstallationState::Ready(installation) => Some(installation.version),
@@ -340,9 +360,10 @@ impl HubView {
                 .into(),
             None => "No folder, just chat".into(),
         };
-        let model_label: SharedString = match &self.home.model {
-            Some((_, _, name)) => name.clone().into(),
-            None => "Default model".into(),
+        // No choice made here: pi's own default, which is the last model used.
+        let model_label: SharedString = match self.effective_home_model(cx) {
+            Some((_, _, name)) => name.into(),
+            None => "Choose a model".into(),
         };
         let has_text = !self.home.input.read(cx).text().trim().is_empty();
         // Thinking only matters for models that reason (or the unknown default).
@@ -413,7 +434,7 @@ impl HubView {
                     .text_size(px(28.))
                     .line_height(px(36.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("What should we build?"),
+                    .child("What are we baking?"),
             );
 
         let (send_background, send_icon) = if has_text {
@@ -484,8 +505,7 @@ impl HubView {
             .gap(px(20.))
             .child(headline)
             .child(card)
-            .children(self.render_connect_hint(cx))
-            .children(self.render_recent(cx));
+            .children(self.render_connect_hint(cx));
 
         v_flex()
             .flex_1()
@@ -526,83 +546,6 @@ impl HubView {
         )
     }
 
-    /// "Jump back in": the latest sessions across every workspace, so Home
-    /// leads with continuing work. Always-visible cards, no hover-only controls.
-    fn render_recent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let colors = cx.theme().colors.clone();
-        let mut recent: Vec<(PathBuf, SharedString, &SessionSummary)> = self
-            .workspaces
-            .iter()
-            .flat_map(|entry| {
-                entry
-                    .sessions
-                    .iter()
-                    .filter(|summary| !self.hidden_sessions.contains(&summary.path))
-                    .map(move |summary| (entry.path.clone(), entry.name.clone(), summary))
-            })
-            .collect();
-        if recent.is_empty() {
-            return None;
-        }
-        recent.sort_by(|a, b| b.2.modified.cmp(&a.2.modified));
-        let cards = recent.into_iter().take(4).map(|(workspace, name, summary)| {
-            let file = summary.path.clone();
-            let caption = format!("{name} · {}", sessions::relative_age(summary.modified));
-            h_flex()
-                .id(ElementId::Path(summary.path.as_path().into()))
-                // Two per row; an odd last card keeps the same width.
-                .w(gpui::relative(0.49))
-                .min_w(px(240.))
-                .h(px(72.))
-                .px(px(16.))
-                .gap(px(12.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(colors.border_variant)
-                .bg(colors.elevated_surface_background)
-                .cursor_pointer()
-                .hover(|style| {
-                    style.bg(colors.elevated_surface_background.blend(colors.text.opacity(0.08)))
-                })
-                .child(
-                    div()
-                        .size(px(32.))
-                        .flex_none()
-                        .rounded(px(4.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(colors.element_hover)
-                        .child(Icon::new(IconName::MessageSquare).size(IconSize::Small).color(Color::Muted)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(Label::new(shorten(&summary.title, 56)).weight(FontWeight::SEMIBOLD))
-                        .child(Label::new(caption).size(LabelSize::Small).color(Color::Muted)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_session(&workspace, file.clone(), cx)
-                }))
-        });
-        Some(
-            v_flex()
-                .gap(px(12.))
-                .pt(px(12.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(colors.text_muted)
-                        .child("Jump back in"),
-                )
-                .child(h_flex().flex_wrap().gap(px(12.)).children(cards))
-                .into_any_element(),
-        )
-    }
-
     pub(super) fn render_home_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, position) = self.home.menu?;
         let colors = cx.theme().colors.clone();
@@ -630,9 +573,7 @@ impl HubView {
             .p(px(4.))
             .gap(px(2.))
             .rounded(px(8.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.elevated_surface_background)
+            .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -709,19 +650,7 @@ impl HubView {
                         .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
                         .child(div().flex_1().w_full().min_w(px(0.)).child(self.home.model_search.clone())),
                 );
-                list = list.child(
-                    item(
-                        "home-model-default".into(),
-                        None,
-                        "Default model".into(),
-                        self.home.model.is_none(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.home.model = None;
-                        this.home.menu = None;
-                        cx.notify();
-                    })),
-                );
+                let last_used = self.last_used_model(cx);
                 let providers = self.providers.read(cx);
                 let mut last_provider = String::new();
                 for model in self.filtered_models(cx) {
@@ -740,7 +669,8 @@ impl HubView {
                         .home
                         .model
                         .as_ref()
-                        .is_some_and(|(p, i, _)| *p == provider && *i == id);
+                        .is_some_and(|(p, i, _)| *p == provider && *i == id)
+                        || (self.home.model.is_none() && last_used.as_ref().is_some_and(|(p, i, _)| *p == provider && *i == id));
                     let choice = (provider.clone(), id.clone(), name.clone());
                     // Name on the left, context size in its own column on the right.
                     list = list.child(
@@ -811,6 +741,40 @@ impl HubView {
     }
 
     /// Models matching the picker's search, in pi's order.
+    /// The model a new chat from home will use: the one picked here, else
+    /// pi's default (pi saves the last model you chose as its default).
+    pub(super) fn effective_home_model(&self, cx: &App) -> Option<(String, String, String)> {
+        self.home.model.clone().or_else(|| self.last_used_model(cx))
+    }
+
+    /// The model picked most recently in Crust, else pi's saved default.
+    fn last_used_model(&self, cx: &App) -> Option<(String, String, String)> {
+        let saved = Settings::get(cx).last_model.clone();
+        let (provider, id) = match saved.split_once('/') {
+            Some((provider, id)) if !provider.is_empty() && !id.is_empty() => (provider.to_string(), id.to_string()),
+            _ => {
+                let agent_dir = std::env::var_os("PI_CODING_AGENT_DIR")
+                    .map(PathBuf::from)
+                    .or_else(|| sessions::home_directory().map(|home| home.join(".pi/agent")))?;
+                let settings: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(agent_dir.join("settings.json")).ok()?).ok()?;
+                (
+                    settings["defaultProvider"].as_str()?.to_string(),
+                    settings["defaultModel"].as_str()?.to_string(),
+                )
+            }
+        };
+        let name = self
+            .providers
+            .read(cx)
+            .models()
+            .iter()
+            .find(|model| model.provider == provider && model.id == id)
+            .map(|model| model.name.clone())
+            .unwrap_or_else(|| id.clone());
+        Some((provider, id, name))
+    }
+
     fn filtered_models(&self, cx: &App) -> Vec<crate::providers::PickerModel> {
         let query = self.home.model_search.read(cx).text().trim().to_lowercase();
         let providers = self.providers.read(cx);
@@ -831,219 +795,227 @@ impl HubView {
 
     pub(super) fn render_onboarding(&self, step: OnboardingStep, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
+        // The side panel is the app's base layer, like the sidebar, so it
+        // belongs in every theme; gold marks progress.
+        let panel = colors.title_bar_background;
+        let cream = colors.text;
+        let mist = colors.text_muted;
+        let gold = colors.text_accent;
+        let on_gold = colors.editor_background;
         let index = step.index();
-        let steps = OnboardingStep::ALL.len();
-        let top = h_flex()
-            .w_full()
-            .px(px(24.))
-            .pt(px(16.))
-            .child(
-                h_flex().gap(px(6.)).children((0..steps).map(|dot| {
-                    div()
-                        .h(px(6.))
-                        .w(px(if dot == index { 22. } else { 6. }))
-                        .rounded_full()
-                        .bg(if dot <= index {
-                            colors.text
-                        } else {
-                            colors.border
-                        })
-                })),
-            )
-            .child(div().flex_1())
-            // Always in view: Next moves on, and on the last step Skip finishes.
-            .child(match step.next() {
-                None => Button::new("onboarding-skip", "Skip")
-                    .style(ButtonStyle::Subtle)
-                    .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
-                Some(next) => Button::new("onboarding-next", "Next")
-                    .style(ButtonStyle::Subtle)
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(next, cx))),
-            });
-        let back = |id: &'static str, cx: &mut Context<Self>| {
-            let previous = step.previous();
-            Button::new(id, "Back")
-                .style(ButtonStyle::Subtle)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(previous) = previous {
-                        this.go_to_step(previous, cx)
+        const STEPS: [(&str, &str); 4] = [
+            ("Pick a look", "Light, dark or yours"),
+            ("Pick your pi", "How much Crust adds"),
+            ("Connect an account", "Sign in or add a key"),
+            ("Talk from anywhere", "Optional gateways"),
+        ];
+
+        let step_list = v_flex().gap(px(4.)).children(STEPS.iter().enumerate().map(|(position, (name, hint))| {
+            let done = position < index;
+            let current = position == index;
+            let marker = div()
+                .size(px(28.))
+                .flex_none()
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .map(|this| {
+                    if done {
+                        this.bg(gold).child(svg().path(IconName::Check.path()).size(px(14.)).text_color(on_gold))
+                    } else if current {
+                        this.border_2().border_color(gold).text_color(gold).child((position + 1).to_string())
+                    } else {
+                        this.border_1().border_color(mist.opacity(0.4)).text_color(mist).child((position + 1).to_string())
                     }
-                }))
+                });
+            h_flex()
+                .gap(px(12.))
+                .py(px(8.))
+                .child(marker)
+                .child(
+                    v_flex()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(if current { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                .text_color(if current || done { cream } else { mist })
+                                .child(*name),
+                        )
+                        .child(div().text_size(px(12.)).text_color(mist).child(*hint)),
+                )
+        }));
+
+        let brand = v_flex()
+            .flex_none()
+            .w(px(320.))
+            .h_full()
+            .bg(panel)
+            .px(px(40.))
+            .pt(px(48.))
+            .pb(px(32.))
+            .gap(px(32.))
+            .child(
+                v_flex()
+                    .gap(px(16.))
+                    .child(mark(64.))
+                    .child(
+                        v_flex()
+                            .gap(px(4.))
+                            .child(div().text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::SEMIBOLD).text_color(cream).child("Crust"))
+                            .child(div().text_size(px(15.)).text_color(mist).child("pi, fresh out of the oven.")),
+                    ),
+            )
+            .child(step_list)
+            .child(div().flex_1())
+            .child(div().text_size(px(12.)).text_color(mist).child("Everything here can be changed later in Settings."));
+
+        let (heading, subheading): (&str, &str) = match step {
+            OnboardingStep::Theme => ("Make it yours", "Pick how Crust looks. Following your device is a safe bet, or pick a favourite."),
+            OnboardingStep::Experience => ("Pick your pi", "How much Crust adds to pi. Switch any time, even just by asking pi."),
+            OnboardingStep::Account => ("Connect an account", "Sign in with a subscription or paste an API key. pi keeps it, so the terminal gets it too."),
+            OnboardingStep::Gateways => ("Talk to pi from anywhere", "Optional. Message pi from Telegram, Discord or Slack. Only people you allow get an answer."),
         };
 
         let body: AnyElement = match step {
             OnboardingStep::Theme => {
                 let current = Settings::get(cx).theme.clone();
+                let quick = h_flex()
+                    .gap(px(16.))
+                    .children([
+                        (settings::THEME_SYSTEM, "Device default", IconName::Monitor),
+                        (settings::THEME_LIGHT, "Light", IconName::Sun),
+                        (settings::THEME_DARK, "Dark", IconName::Moon),
+                    ]
+                    .into_iter()
+                    .map(|(value, label, icon)| {
+                        let preview = if value == settings::THEME_SYSTEM {
+                            TilePreview::System
+                        } else {
+                            TilePreview::Colors(crate::ui::Theme::crust(value == settings::THEME_DARK).colors)
+                        };
+                        theme_tile(value.into(), label.into(), Some(icon), preview, current.as_str() == value, cx)
+                    }));
+                let more = self.home.more_themes;
                 v_flex()
-                    .w_full()
-                    .max_w(px(760.))
-                    .gap(px(28.))
-                    .items_center()
+                    .gap(px(16.))
+                    .when(!more, |this| this.child(quick))
+                    .when(more, |this| {
+                        this.child(h_flex().flex_wrap().gap(px(12.)).children(theme_gallery(cx)))
+                    })
                     .child(
-                        v_flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(mark(64.))
-                            .child(title("Welcome to Crust"))
-                            .child(
-                                Label::new("A fast, native home for the pi coding agent. Start by picking a look. You can change it any time in Settings.")
-                                    .color(Color::Muted),
-                            ),
+                        h_flex().child(
+                            Button::new("onboarding-more-themes", if more { "Fewer themes" } else { "More themes" })
+                                .style(ButtonStyle::Subtle)
+                                .icon(if more { IconName::ChevronDown } else { IconName::ChevronRight })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.home.more_themes = !this.home.more_themes;
+                                    cx.notify();
+                                })),
+                        ),
                     )
-                    .child(
-                        h_flex()
-                            .gap(px(16.))
-                            .justify_center()
-                            .children([
-                                (settings::THEME_SYSTEM, "Device default", IconName::Monitor),
-                                (settings::THEME_LIGHT, "Light", IconName::Sun),
-                                (settings::THEME_DARK, "Dark", IconName::Moon),
-                            ]
-                            .into_iter()
-                            .map(|(value, label, icon)| {
-                                let preview = if value == settings::THEME_SYSTEM {
-                                    TilePreview::System
-                                } else {
-                                    TilePreview::Colors(
-                                        crate::ui::Theme::crust(value == settings::THEME_DARK).colors,
-                                    )
-                                };
-                                theme_tile(value.into(), label.into(), Some(icon), preview, current.as_str() == value, cx)
-                            })),
-                    )
-                    .child(primary_button("onboarding-next-theme", "Continue", cx).on_click(
-                        cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Experience, cx)),
-                    ))
                     .into_any_element()
             }
             OnboardingStep::Experience => v_flex()
-                .w_full()
-                .max_w(px(960.))
                 .gap(px(24.))
-                .items_center()
-                .child(
-                    v_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(title("Pick your pi"))
-                        .child(
-                            Label::new("How much Crust adds to pi. Switch any time in Settings, with Ctrl+K, or just ask pi.")
-                                .color(Color::Muted),
-                        ),
-                )
                 .child(self.render_experience_cards(cx))
                 .child(
                     v_flex()
-                        .w_full()
                         .gap(px(8.))
                         .child(Label::new("How much of each run to show").color(Color::Muted))
                         .child(self.render_verbosity_picker(cx)),
                 )
-                .child(
-                    h_flex()
-                        .gap(px(10.))
-                        .child(back("onboarding-back-experience", cx))
-                        .child(primary_button("onboarding-next-experience", "Continue", cx).on_click(
-                            cx.listener(|this, _, _, cx| this.go_to_step(OnboardingStep::Account, cx)),
-                        )),
-                )
+                .into_any_element(),
+            OnboardingStep::Account => div()
+                .w_full()
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .child(AnyView::from(self.providers.clone()))
                 .into_any_element(),
             OnboardingStep::Gateways => v_flex()
-                .w_full()
-                .max_w(px(860.))
-                .gap(px(24.))
-                .items_center()
-                .child(
-                    v_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(title("Talk to pi from anywhere"))
-                        .child(
-                            Label::new("Optional. Connect a chat app and message pi from your phone. Each conversation is a session here, and only people you allow get an answer.")
-                                .color(Color::Muted),
-                        ),
-                )
+                .gap(px(16.))
                 .child(self.render_gateway_cards(cx))
                 .child(
-                    h_flex()
-                        .gap(px(10.))
-                        .child(back("onboarding-back-gateways", cx))
-                        .child(
-                            Button::new("onboarding-gateways-setup", "Set up in Settings")
-                                .style(ButtonStyle::Outlined)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.finish_onboarding(cx);
-                                    this.open_settings(&super::OpenSettings, window, cx);
-                                })),
-                        )
-                        .child(primary_button("onboarding-finish", "Finish", cx).on_click(
-                            cx.listener(|this, _, _, cx| this.finish_onboarding(cx)),
-                        )),
+                    h_flex().child(
+                        Button::new("onboarding-gateways-setup", "Set up gateways in Settings")
+                            .style(ButtonStyle::Subtle)
+                            .icon(IconName::Settings)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.finish_onboarding(cx);
+                                this.open_settings(&super::OpenSettings, window, cx);
+                            })),
+                    ),
                 )
                 .into_any_element(),
-            OnboardingStep::Account => {
-                let connected = self.providers.read(cx).has_connection();
-                v_flex()
-                    .w_full()
-                    .max_w(px(920.))
-                    .flex_1()
-                    .min_h(px(0.))
-                    .gap(px(16.))
-                    .items_center()
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(title("Connect an account"))
-                            .child(
-                                Label::new("Sign in with a subscription or paste an API key. It's saved with pi, so the terminal uses it too.")
-                                    .color(Color::Muted),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .flex()
-                            .child(AnyView::from(self.providers.clone())),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .pb(px(20.))
-                            .child(back("onboarding-back", cx))
-                            .child(
-                                primary_button(
-                                    "onboarding-next-account",
-                                    if connected { "Continue" } else { "Skip for now" },
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.go_to_step(OnboardingStep::Gateways, cx)
-                                })),
-                            ),
-                    )
-                    .into_any_element()
-            }
         };
 
-        v_flex()
-            .size_full()
+        let connected = self.providers.read(cx).has_connection();
+        let next_label = match step {
+            OnboardingStep::Account if !connected => "Skip for now",
+            OnboardingStep::Gateways => "Start baking",
+            _ => "Continue",
+        };
+        let next = step.next();
+        let footer = h_flex()
+            .px(px(48.))
+            .py(px(24.))
+            .gap(px(12.))
+            .when_some(step.previous(), |this, previous| {
+                this.child(
+                    Button::new("onboarding-back", "Back")
+                        .style(ButtonStyle::Subtle)
+                        .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(previous, cx))),
+                )
+            })
+            .child(div().flex_1())
+            .child(primary_button("onboarding-next", next_label, cx).on_click(cx.listener(move |this, _, _, cx| {
+                match next {
+                    Some(next) => this.go_to_step(next, cx),
+                    None => this.finish_onboarding(cx),
+                }
+            })));
+
+        let account = step == OnboardingStep::Account;
+        let content = v_flex()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
             .bg(colors.editor_background)
-            .child(top)
+            .child(
+                h_flex()
+                    .px(px(32.))
+                    .pt(px(20.))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("onboarding-skip", "Skip setup")
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
+                    ),
+            )
             .child(
                 v_flex()
+                    .id("onboarding-content")
                     .flex_1()
                     .min_h(px(0.))
-                    .w_full()
-                    .items_center()
-                    .when(step != OnboardingStep::Account, |this| this.justify_center())
-                    .pt(px(if step == OnboardingStep::Account { 24. } else { 0. }))
-                    .px(px(24.))
-                    .child(body),
+                    .when(!account, |this| this.overflow_y_scroll())
+                    .px(px(48.))
+                    .pt(px(8.))
+                    .gap(px(24.))
+                    .child(
+                        v_flex()
+                            .gap(px(6.))
+                            .max_w(px(760.))
+                            .child(title_text(heading))
+                            .child(Label::new(subheading).color(Color::Muted)),
+                    )
+                    .child(div().w_full().max_w(px(960.)).flex_1().min_h(px(0.)).flex().flex_col().child(body)),
             )
-            .into_any_element()
+            .child(footer);
+
+        h_flex().size_full().child(brand).child(content).into_any_element()
     }
 }
 
@@ -1088,12 +1060,12 @@ fn swap_red_blue(svg: &str) -> String {
     out
 }
 
-fn title(text: &'static str) -> impl IntoElement {
+fn title_text(text: &str) -> impl IntoElement {
     div()
         .text_size(px(28.))
         .line_height(px(36.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
+        .child(text.to_string())
 }
 
 /// A pill button in the text color: the one action that moves you on.
@@ -1105,7 +1077,7 @@ pub(super) fn primary_button(id: &'static str, label: &'static str, cx: &App) ->
         .min_w(px(120.))
         .px(px(20.))
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(8.))
         .bg(colors.text_accent)
         .text_color(colors.editor_background)
         .font_weight(FontWeight::SEMIBOLD)

@@ -9,16 +9,19 @@ use crate::ui::IconName;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PanelKind {
     Sessions,
+    Overview,
     Files,
     Diff,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 3] = [PanelKind::Sessions, PanelKind::Files, PanelKind::Diff];
+    pub const ALL: [PanelKind; 4] =
+        [PanelKind::Sessions, PanelKind::Overview, PanelKind::Files, PanelKind::Diff];
 
     fn key(self) -> &'static str {
         match self {
             PanelKind::Sessions => "sessions",
+            PanelKind::Overview => "overview",
             PanelKind::Files => "files",
             PanelKind::Diff => "diff",
         }
@@ -31,6 +34,7 @@ impl PanelKind {
     pub fn title(self) -> &'static str {
         match self {
             PanelKind::Sessions => "Workspaces",
+            PanelKind::Overview => "Overview",
             PanelKind::Files => "Files",
             PanelKind::Diff => "Changes",
         }
@@ -39,6 +43,7 @@ impl PanelKind {
     pub fn icon(self) -> IconName {
         match self {
             PanelKind::Sessions => IconName::Message,
+            PanelKind::Overview => IconName::Layers,
             PanelKind::Files => IconName::Folder,
             PanelKind::Diff => IconName::Diff,
         }
@@ -117,11 +122,12 @@ impl Default for Docks {
                 open: true,
                 width: 272.,
             },
+            // The Overview leads, open like Claude Code's side panel.
             right: Dock {
-                panels: vec![PanelKind::Files, PanelKind::Diff],
-                active: Some(PanelKind::Files),
-                open: false,
-                width: 360.,
+                panels: vec![PanelKind::Overview, PanelKind::Files, PanelKind::Diff],
+                active: Some(PanelKind::Overview),
+                open: true,
+                width: 320.,
             },
         }
     }
@@ -217,7 +223,14 @@ impl Docks {
         let defaults = Docks::default();
         for kind in PanelKind::ALL {
             if !placed.contains(&kind) {
-                docks.dock_mut(defaults.side_of(kind)).panels.push(kind);
+                let dock = docks.dock_mut(defaults.side_of(kind));
+                // New in this version: the Overview goes first and is shown.
+                if kind == PanelKind::Overview {
+                    dock.panels.insert(0, kind);
+                    dock.active = Some(kind);
+                } else {
+                    dock.panels.push(kind);
+                }
             }
         }
         docks.left.fix_active();
@@ -258,8 +271,8 @@ mod tests {
             vec![PanelKind::Files, PanelKind::Sessions]
         );
         assert_eq!(docks.left.active, Some(PanelKind::Files));
-        assert_eq!(docks.right.panels, vec![PanelKind::Diff]);
-        assert_eq!(docks.right.active, Some(PanelKind::Diff));
+        assert_eq!(docks.right.panels, vec![PanelKind::Overview, PanelKind::Diff]);
+        assert_eq!(docks.right.active, Some(PanelKind::Overview));
     }
 
     #[test]

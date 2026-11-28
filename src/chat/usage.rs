@@ -163,16 +163,6 @@ pub(super) fn compaction_reserve(workspace: &Path, provider: &str, model: &str) 
     Some(overridden.or(ordinary).unwrap_or(DEFAULT_RESERVE_TOKENS))
 }
 
-/// "4 min", "3 hr 25 min", "3 d 16 h".
-pub(super) fn format_until(duration: Duration) -> String {
-    let minutes = duration.as_secs() / 60;
-    match minutes {
-        0 => "under a minute".to_string(),
-        1..60 => format!("{minutes} min"),
-        60..1440 => format!("{} hr {} min", minutes / 60, minutes % 60),
-        _ => format!("{} d {} h", minutes / 1440, minutes / 60 % 24),
-    }
-}
 
 /// "1:10" (minutes and seconds) for the cache countdown.
 pub(super) fn format_countdown(duration: Duration) -> String {
@@ -238,14 +228,6 @@ mod tests {
     #[test]
     fn durations_and_limit_names_read_naturally() {
         assert_eq!(format_countdown(Duration::from_secs(70)), "1:10");
-        assert_eq!(
-            format_until(Duration::from_secs(3 * 3600 + 25 * 60)),
-            "3 hr 25 min"
-        );
-        assert_eq!(
-            format_until(Duration::from_secs(3 * 86_400 + 16 * 3600)),
-            "3 d 16 h"
-        );
         assert_eq!(limit_name(300), "5-hour limit");
         assert_eq!(limit_name(10_080), "weekly limit");
     }

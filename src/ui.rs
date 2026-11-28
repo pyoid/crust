@@ -43,3 +43,16 @@ pub mod prelude {
     };
     pub use gpui::prelude::*;
 }
+
+/// Menus, popovers, the palette and dialogs float on this: a step lighter
+/// than raised surfaces in dark themes (plus a shadow), and no outline.
+pub fn overlay_background(colors: &ThemeColors) -> gpui::Hsla {
+    let raised = colors.elevated_surface_background;
+    if raised.l < 0.5 {
+        let mut lighter = raised;
+        lighter.l = (lighter.l + 0.035).min(1.);
+        lighter
+    } else {
+        raised
+    }
+}
