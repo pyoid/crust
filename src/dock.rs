@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(restored.left.active, None);
         assert_eq!(
             restored.right.panels,
-            vec![PanelKind::Files, PanelKind::Diff, PanelKind::Sessions]
+            vec![PanelKind::Overview, PanelKind::Files, PanelKind::Diff, PanelKind::Sessions]
         );
         assert_eq!(restored.right.active, Some(PanelKind::Sessions));
         assert_eq!(restored.right.width, 400.);
@@ -282,6 +282,6 @@ mod tests {
         assert!(!docks.left.is_shown());
         assert!(docks.is_visible(PanelKind::Sessions));
         docks.move_panel(PanelKind::Sessions, DockSide::Left);
-        assert_eq!(docks.right.active, Some(PanelKind::Files));
+        assert_eq!(docks.right.active, Some(PanelKind::Overview));
     }
 }
