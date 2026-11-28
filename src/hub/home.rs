@@ -407,7 +407,7 @@ impl HubView {
         let headline = h_flex()
             .justify_center()
             .gap(px(10.))
-            .child(mark(28., colors.text))
+            .child(mark(32.))
             .child(
                 div()
                     .text_size(px(28.))
@@ -883,7 +883,7 @@ impl HubView {
                         v_flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(mark(40., colors.text))
+                            .child(mark(64.))
                             .child(title("Welcome to Crust"))
                             .child(
                                 Label::new("A window for the pi coding agent. Start by picking how it looks. You can change this any time in Settings.")
@@ -1055,13 +1055,37 @@ pub(super) fn shorten(text: &str, max: usize) -> String {
     if chars.next().is_some() { format!("{}…", head.trim_end()) } else { head }
 }
 
-/// The Crust mark: Lucide's app-window.
-pub(super) fn mark(size: f32, color: gpui::Hsla) -> impl IntoElement {
-    svg()
-        .path(IconName::AppWindow.path())
-        .size(px(size))
-        .flex_none()
-        .text_color(color)
+/// The Crust logo (resources/crust-logo.svg), drawn as an image.
+pub(super) fn mark(size: f32) -> impl IntoElement {
+    static LOGO: std::sync::OnceLock<Arc<gpui::Image>> = std::sync::OnceLock::new();
+    let image = LOGO.get_or_init(|| {
+        let svg = swap_red_blue(include_str!("../../resources/crust-logo.svg"));
+        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg.into_bytes()))
+    });
+    gpui::img(image.clone()).size(px(size)).flex_none()
+}
+
+/// gpui 0.2.2 uploads SVG image pixels as BGRA, so every `#rrggbb` is written
+/// as `#bbggrr` for the colours to come out right.
+fn swap_red_blue(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find('#') {
+        out.push_str(&rest[..at]);
+        let hex = &rest[at + 1..];
+        if hex.len() >= 6 && hex.as_bytes()[..6].iter().all(u8::is_ascii_hexdigit) {
+            out.push('#');
+            out.push_str(&hex[4..6]);
+            out.push_str(&hex[2..4]);
+            out.push_str(&hex[0..2]);
+            rest = &hex[6..];
+        } else {
+            out.push('#');
+            rest = hex;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn title(text: &'static str) -> impl IntoElement {
@@ -1286,6 +1310,11 @@ pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn logo_colours_swap_red_and_blue() {
+        assert_eq!(super::swap_red_blue(r##"fill="#1f3a4d" x="#zz""##), r##"fill="#4d3a1f" x="#zz""##);
+    }
+
     use super::*;
 
     #[test]

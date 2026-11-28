@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Crust pie logos</title>
+<style>
+  body { margin: 0; padding: 32px; background: #fbfbfc; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #1b1c1f; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; max-width: 1100px; }
+  .card { border: 1px solid #e3e5e8; border-radius: 12px; overflow: hidden; background: #fff; }
+  .big { display: flex; justify-content: center; padding: 24px 0 16px; }
+  .strip { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 12px 0; }
+  .light { background: #f3f4f6; } .dark { background: #141517; }
+  .name { font-weight: 600; text-align: center; padding: 12px 8px 2px; }
+  .desc { color: #5d6168; text-align: center; padding: 0 12px 14px; font-size: 13px; }
+</style>
+<div class="grid" id="grid"></div>
+<script>
+  const items = [
+    ["classic", "Classic", "Crimped crust, cherry filling, a clean slice cut"],
+    ["pulled", "Served", "The cut slice slides out, as if being served"],
+    ["lattice", "Lattice", "A woven lattice over the filling"],
+    ["blueberry", "Blueberry", "The app's blue as the filling"],
+  ];
+  const img = (name, size) => `<img src="${name}.svg" width="${size}" height="${size}" alt="">`;
+  document.getElementById("grid").innerHTML = items.map(([file, name, desc]) => `
+    <div class="card">
+      <div class="big">${img(file, 280)}</div>
+      <div class="strip light">${img(file, 48)}${img(file, 32)}${img(file, 16)}</div>
+      <div class="strip dark">${img(file, 48)}${img(file, 32)}${img(file, 16)}</div>
+      <div class="name">${name}</div><div class="desc">${desc}</div>
+    </div>`).join("");
+</script>

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="resources/crust-logo.svg" alt="Crust logo: a golden pie with one slice cut, on a deep teal tile" width="112">
+
 # Crust
 
 **A fast, native desktop app for the [pi](https://github.com/earendil-works/pi) coding agent, built for Windows.**
