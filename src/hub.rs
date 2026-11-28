@@ -3311,7 +3311,7 @@ impl HubView {
                 IconName::Terminal,
                 Color::Muted,
                 "Install pi to get started".to_string(),
-                "Crust is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
+                "Crust is a native desktop app for the pi coding agent. Install pi once, and your models, extensions and sessions are shared with the terminal.".to_string(),
             ),
             pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => (
                 IconName::Warning,

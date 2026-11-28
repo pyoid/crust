@@ -886,7 +886,7 @@ impl HubView {
                             .child(mark(64.))
                             .child(title("Welcome to Crust"))
                             .child(
-                                Label::new("A window for the pi coding agent. Start by picking how it looks. You can change this any time in Settings.")
+                                Label::new("A fast, native home for the pi coding agent. Start by picking a look. You can change it any time in Settings.")
                                     .color(Color::Muted),
                             ),
                     )

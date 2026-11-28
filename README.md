@@ -105,6 +105,8 @@ One box for sessions, workspaces, actions, settings, permission modes and themes
 
 Onboarding walks you through the look, your pi experience, an account and (optionally) gateways. Everything can be skipped.
 
+<img src="docs/screenshots/welcome.png" alt="The Crust welcome screen with the pie logo and three theme choices" width="900">
+
 ## How it works
 
 ```
