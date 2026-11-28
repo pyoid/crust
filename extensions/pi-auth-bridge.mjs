@@ -1,4 +1,4 @@
-// Windowpane auth bridge. Drives pi's own ModelRuntime (same auth.json, same
+// Crust auth bridge. Drives pi's own ModelRuntime (same auth.json, same
 // OAuth flows as `/login`) and reads plan usage, over JSON lines on stdio.
 //
 // Usage: node pi-auth-bridge.mjs <pi package root>

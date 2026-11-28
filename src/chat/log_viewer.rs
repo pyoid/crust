@@ -423,6 +423,6 @@ fn open_log_in_editor(file: Option<&Path>, text: &str) {
     ));
     match std::fs::write(&path, text) {
         Ok(()) => crate::platform::open_in_editor(&path),
-        Err(error) => eprintln!("windowpane: could not write {}: {error}", path.display()),
+        Err(error) => eprintln!("crust: could not write {}: {error}", path.display()),
     }
 }

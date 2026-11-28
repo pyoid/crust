@@ -120,7 +120,7 @@ impl Drop for JsonlProcess {
             if let Ok(mut child) = child.lock()
                 && let Err(error) = child.kill()
             {
-                eprintln!("windowpane: failed to stop a child process: {error}");
+                eprintln!("crust: failed to stop a child process: {error}");
             }
         });
     }
@@ -137,7 +137,7 @@ fn write_commands(mut stdin: ChildStdin, commands: std_mpsc::Receiver<String>) {
             .and_then(|()| stdin.write_all(b"\n"))
             .and_then(|()| stdin.flush());
         if let Err(error) = written {
-            eprintln!("windowpane: writing to a child process failed: {error}");
+            eprintln!("crust: writing to a child process failed: {error}");
             return;
         }
     }
@@ -172,7 +172,7 @@ fn read_records(
             Ok(0) => break,
             Ok(_) => {}
             Err(error) => {
-                eprintln!("windowpane: reading child stdout failed: {error}");
+                eprintln!("crust: reading child stdout failed: {error}");
                 break;
             }
         }

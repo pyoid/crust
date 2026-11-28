@@ -48,7 +48,7 @@ pub fn listen(deliver: impl Fn(String) + Send + 'static) {
     let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
         Err(error) => {
-            eprintln!("windowpane: cannot listen on {}: {error}", path.display());
+            eprintln!("crust: cannot listen on {}: {error}", path.display());
             return;
         }
     };
@@ -73,8 +73,8 @@ fn socket_path() -> Option<PathBuf> {
     // Development builds keep to themselves, so `cargo run` works while the
     // installed app is open.
     Some(runtime.join(if cfg!(debug_assertions) {
-        "windowpane-dev.sock"
+        "crust-dev.sock"
     } else {
-        "windowpane.sock"
+        "crust.sock"
     }))
 }

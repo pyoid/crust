@@ -34,10 +34,10 @@ pub(super) enum HomeMenu {
 
 /// Help menu: (label, link). Support and docs live here, not in the frame.
 const HELP_LINKS: [(&str, &str); 4] = [
-    ("What's new", "https://github.com/pyoid/windowpane/commits/windows"),
+    ("What's new", "https://github.com/pyoid/crust/commits/windows"),
     ("pi documentation", "https://github.com/earendil-works/pi"),
-    ("Report a problem", "https://github.com/pyoid/windowpane/issues/new"),
-    ("About Windowpane", "https://github.com/pyoid/windowpane"),
+    ("Report a problem", "https://github.com/pyoid/crust/issues/new"),
+    ("About Crust", "https://github.com/pyoid/crust"),
 ];
 
 /// pi's thinking levels; `xhigh` and `max` only exist on some models.
@@ -884,7 +884,7 @@ impl HubView {
                             .items_center()
                             .gap(px(10.))
                             .child(mark(40., colors.text))
-                            .child(title("Welcome to Windowpane"))
+                            .child(title("Welcome to Crust"))
                             .child(
                                 Label::new("A window for the pi coding agent. Start by picking how it looks. You can change this any time in Settings.")
                                     .color(Color::Muted),
@@ -905,7 +905,7 @@ impl HubView {
                                     TilePreview::System
                                 } else {
                                     TilePreview::Colors(
-                                        crate::ui::Theme::windowpane(value == settings::THEME_DARK).colors,
+                                        crate::ui::Theme::crust(value == settings::THEME_DARK).colors,
                                     )
                                 };
                                 theme_tile(value.into(), label.into(), Some(icon), preview, current.as_str() == value, cx)
@@ -927,7 +927,7 @@ impl HubView {
                         .gap(px(8.))
                         .child(title("Pick your pi"))
                         .child(
-                            Label::new("How much Windowpane adds to pi. Switch any time in Settings, with Ctrl+K, or just ask pi.")
+                            Label::new("How much Crust adds to pi. Switch any time in Settings, with Ctrl+K, or just ask pi.")
                                 .color(Color::Muted),
                         ),
                 )
@@ -1055,7 +1055,7 @@ pub(super) fn shorten(text: &str, max: usize) -> String {
     if chars.next().is_some() { format!("{}…", head.trim_end()) } else { head }
 }
 
-/// The Windowpane mark: Lucide's app-window.
+/// The Crust mark: Lucide's app-window.
 pub(super) fn mark(size: f32, color: gpui::Hsla) -> impl IntoElement {
     svg()
         .path(IconName::AppWindow.path())
@@ -1110,8 +1110,8 @@ pub(super) fn theme_tile(
     // default is literally the Light and Dark previews with a real clip path.
     let svg_text = match &preview {
         TilePreview::System => preview_svg(
-            &crate::ui::Theme::windowpane(false).colors,
-            Some(&crate::ui::Theme::windowpane(true).colors),
+            &crate::ui::Theme::crust(false).colors,
+            Some(&crate::ui::Theme::crust(true).colors),
         ),
         TilePreview::Colors(theme) => preview_svg(theme, None),
     };
@@ -1262,8 +1262,8 @@ pub(super) fn theme_gallery(cx: &mut Context<HubView>) -> Vec<AnyElement> {
     let is = |name: &str| current.eq_ignore_ascii_case(name);
     let mut tiles = vec![
         theme_tile(settings::THEME_SYSTEM.into(), "Device default".into(), Some(IconName::Monitor), TilePreview::System, is(settings::THEME_SYSTEM), cx),
-        theme_tile(settings::THEME_LIGHT.into(), "Light".into(), Some(IconName::Sun), TilePreview::Colors(crate::ui::Theme::windowpane(false).colors), is(settings::THEME_LIGHT), cx),
-        theme_tile(settings::THEME_DARK.into(), "Dark".into(), Some(IconName::Moon), TilePreview::Colors(crate::ui::Theme::windowpane(true).colors), is(settings::THEME_DARK), cx),
+        theme_tile(settings::THEME_LIGHT.into(), "Light".into(), Some(IconName::Sun), TilePreview::Colors(crate::ui::Theme::crust(false).colors), is(settings::THEME_LIGHT), cx),
+        theme_tile(settings::THEME_DARK.into(), "Dark".into(), Some(IconName::Moon), TilePreview::Colors(crate::ui::Theme::crust(true).colors), is(settings::THEME_DARK), cx),
         theme_tile("Ayu Light".into(), "Ayu Light".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(false).colors), is("Ayu Light"), cx),
         theme_tile("Ayu Dark".into(), "Ayu Dark".into(), None, TilePreview::Colors(crate::ui::Theme::ayu(true).colors), is("Ayu Dark"), cx),
     ];
@@ -1296,8 +1296,8 @@ mod tests {
 
     #[test]
     fn previews_are_valid_svg() {
-        let light = crate::ui::Theme::windowpane(false).colors;
-        let dark = crate::ui::Theme::windowpane(true).colors;
+        let light = crate::ui::Theme::crust(false).colors;
+        let dark = crate::ui::Theme::crust(true).colors;
         for text in [preview_svg(&light, None), preview_svg(&light, Some(&dark))] {
             assert!(text.starts_with("<svg") && text.ends_with("</svg>"));
             assert_eq!(text.matches("<g").count(), text.matches("</g>").count());

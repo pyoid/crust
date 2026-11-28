@@ -13,7 +13,9 @@ pub struct OpenRequest {
 pub fn parse(url: &str) -> Option<OpenRequest> {
     // `pi-gpui://` is what pi's `/gpui` command and older tools send.
     let rest = url
-        .strip_prefix("windowpane://open")
+        .strip_prefix("crust://open")
+        // Earlier names of the app.
+        .or_else(|| url.strip_prefix("windowpane://open"))
         .or_else(|| url.strip_prefix("pi-gpui://open"))?;
     let query = rest.trim_start_matches('/').strip_prefix('?').unwrap_or("");
     let mut workspace = None;
@@ -40,7 +42,7 @@ pub fn parse(url: &str) -> Option<OpenRequest> {
 /// Linux only: a second launch hands its folder to the running app.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn workspace_link(workspace: &std::path::Path) -> String {
-    let mut link = String::from("windowpane://open?workspace=");
+    let mut link = String::from("crust://open?workspace=");
     for &byte in workspace.to_string_lossy().as_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
             link.push(byte as char);

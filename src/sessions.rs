@@ -259,22 +259,33 @@ pub fn home_directory() -> Option<PathBuf> {
 }
 
 /// The app's own files (settings, projects, plugins): `~/Library/Application
-/// Support/pi-gpui` on macOS, `$XDG_CONFIG_HOME/pi-gpui` (`~/.config/pi-gpui`)
+/// Support/crust` on macOS, `$XDG_CONFIG_HOME/crust` (`~/.config/crust`)
 /// elsewhere.
 pub fn app_data_directory() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return Some(home_directory()?.join("Library/Application Support/windowpane"));
-    }
-    Some(xdg_directory("XDG_CONFIG_HOME", ".config")?.join("windowpane"))
+    let base = if cfg!(target_os = "macos") {
+        home_directory()?.join("Library/Application Support")
+    } else {
+        xdg_directory("XDG_CONFIG_HOME", ".config")?
+    };
+    Some(data_directory_in(&base))
+}
+
+/// `crust`, unless only the folder from when the app was called Windowpane
+/// exists: pi records chats by their folder's full path, so moving it would
+/// orphan them. That folder simply keeps being used.
+fn data_directory_in(base: &Path) -> PathBuf {
+    let current = base.join("crust");
+    let legacy = base.join("windowpane");
+    if !current.exists() && legacy.is_dir() { legacy } else { current }
 }
 
 /// Downloads that can be thrown away: `~/Library/Caches/pi-gpui` on macOS,
 /// `$XDG_CACHE_HOME/pi-gpui` (`~/.cache/pi-gpui`) elsewhere.
 pub fn app_cache_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        return Some(home_directory()?.join("Library/Caches/windowpane"));
+        return Some(home_directory()?.join("Library/Caches/crust"));
     }
-    Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("windowpane"))
+    Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("crust"))
 }
 
 /// An XDG base directory; relative values are ignored, as the spec says.
@@ -379,5 +390,19 @@ mod tests {
 
         assert_eq!(read_title(&session, Path::new("/elsewhere")), None);
         fs::remove_dir_all(&directory).ok();
+    }
+}
+
+#[cfg(test)]
+mod data_directory_tests {
+    #[test]
+    fn a_windowpane_folder_keeps_being_used() {
+        let base = std::env::temp_dir().join(format!("crust-dir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("windowpane")).unwrap();
+        assert_eq!(super::data_directory_in(&base), base.join("windowpane"));
+        std::fs::create_dir_all(base.join("crust")).unwrap();
+        assert_eq!(super::data_directory_in(&base), base.join("crust"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

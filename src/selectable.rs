@@ -465,7 +465,7 @@ impl Element for SelectableText {
                 window,
                 cx,
             ) {
-                eprintln!("windowpane: failed to paint text: {error}");
+                eprintln!("crust: failed to paint text: {error}");
             }
         }
 
@@ -587,7 +587,7 @@ pub fn open_link(link: &str, base: Option<&Path>, cx: &App) {
     }
     match resolve_file_link(link, base) {
         Some(path) => cx.open_with_system(&path),
-        None => eprintln!("windowpane: link target not found: {link}"),
+        None => eprintln!("crust: link target not found: {link}"),
     }
 }
 

@@ -1,8 +1,8 @@
 /**
- * Windowpane agent plugin.
+ * Crust agent plugin.
  *
  * Loaded into every pi the app starts (`--extension`). Everything here reads
- * Windowpane's settings.json on each use, so a change made in the app, by
+ * Crust's settings.json on each use, so a change made in the app, by
  * hand or by the agent itself takes effect at once, no restart:
  *
  * - "pi_experience": "classic" | "everyday" | "agentic"
@@ -23,9 +23,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const SETTINGS = process.env.WINDOWPANE_SETTINGS;
-const TODOS_KEY = "windowpane:todos";
-const GOAL_KEY = "windowpane:goal";
+const SETTINGS = process.env.CRUST_SETTINGS;
+const TODOS_KEY = "crust:todos";
+const GOAL_KEY = "crust:goal";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "todo_write"]);
 const EDIT_TOOLS = new Set(["write", "edit"]);
 const MAX_SUBAGENTS = 4;
@@ -171,7 +171,7 @@ export default function (pi: any) {
 		}
 		if (SETTINGS) {
 			rules.push(
-				`You are running inside Windowpane, a desktop app for pi. Its settings file is ${SETTINGS} (JSON with comments). You may edit it to change the app for the user: "theme", "pi_experience" (classic, everyday, agentic), "verbosity" (everything, balanced, essentials), "permission_mode" (full, auto, edits, ask, plan) and "auto_model". The app applies edits immediately.`,
+				`You are running inside Crust, a desktop app for pi. Its settings file is ${SETTINGS} (JSON with comments). You may edit it to change the app for the user: "theme", "pi_experience" (classic, everyday, agentic), "verbosity" (everything, balanced, essentials), "permission_mode" (full, auto, edits, ask, plan) and "auto_model". The app applies edits immediately.`,
 			);
 		}
 	});

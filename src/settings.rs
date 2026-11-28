@@ -15,21 +15,21 @@ use crate::ui::Theme;
 use crate::ui::user_theme::{self, UserTheme};
 
 pub const THEME_SYSTEM: &str = "system";
-pub const THEME_DARK: &str = "Windowpane Dark";
-pub const THEME_LIGHT: &str = "Windowpane Light";
+pub const THEME_DARK: &str = "Crust Dark";
+pub const THEME_LIGHT: &str = "Crust Light";
 const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-const DEFAULT_FILE: &str = r#"// Windowpane settings.
+const DEFAULT_FILE: &str = r#"// Crust settings.
 //
 // This file is the source of truth: the app applies changes as soon as it is
 // saved, and the Settings page (⌘, or Ctrl+,) writes here too.
 // Comments and trailing commas are allowed.
 {
-  // "system" follows the system light or dark mode, or pick a theme: "Windowpane Dark",
-  // "Windowpane Light", "Ayu Dark", "Ayu Light", or the name of one of your themes (JSON files in the themes
+  // "system" follows the system light or dark mode, or pick a theme: "Crust Dark",
+  // "Crust Light", "Ayu Dark", "Ayu Light", or the name of one of your themes (JSON files in the themes
   // folder next to this file; the Settings page can create one).
   "theme": "system",
 
@@ -45,7 +45,7 @@ const DEFAULT_FILE: &str = r#"// Windowpane settings.
   "buffer_font_family": "JetBrains Mono NL",
   "buffer_font_size": 12,
 
-  // What Windowpane adds to pi: "classic" (pi as it ships), "everyday" (plan
+  // What Crust adds to pi: "classic" (pi as it ships), "everyday" (plan
   // mode, /goal and a pinned task list) or "agentic" (everyday plus subagents).
   "pi_experience": "classic",
 
@@ -217,7 +217,7 @@ impl UserThemes {
         // Yours first, so a file with the same name replaces a built-in one.
         self.themes.extend(user_theme::bundled());
         for error in &self.errors {
-            eprintln!("windowpane: theme not loaded: {error}");
+            eprintln!("crust: theme not loaded: {error}");
         }
         true
     }
@@ -278,7 +278,7 @@ fn load_bundled_fonts(cx: &mut App) {
         ),
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("windowpane: could not load the bundled fonts: {error}");
+        eprintln!("crust: could not load the bundled fonts: {error}");
     }
 }
 
@@ -291,7 +291,7 @@ pub fn init(cx: &mut App) {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Err(error) = std::fs::write(&path, DEFAULT_FILE) {
-            eprintln!("windowpane: could not create {}: {error}", path.display());
+            eprintln!("crust: could not create {}: {error}", path.display());
         }
     }
     cx.set_global(Settings::default());
@@ -353,7 +353,7 @@ fn reload_if_changed(cx: &mut App) {
                 .any(|name| *name == settings.buffer_font_family.as_ref());
             if !installed {
                 eprintln!(
-                    "windowpane: code font \"{}\" is not installed; using {FALLBACK_BUFFER_FONT}",
+                    "crust: code font \"{}\" is not installed; using {FALLBACK_BUFFER_FONT}",
                     settings.buffer_font_family
                 );
                 settings.buffer_font_family = FALLBACK_BUFFER_FONT.into();
@@ -367,7 +367,7 @@ fn reload_if_changed(cx: &mut App) {
             }
         }
         Err(error) => {
-            eprintln!("windowpane: {}: {error}", path.display());
+            eprintln!("crust: {}: {error}", path.display());
             file.error = Some(error);
         }
     }
@@ -389,9 +389,10 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
     let name = Settings::get(cx).theme.clone();
     let mut theme_error = None;
     let theme = match name.as_str() {
-        THEME_SYSTEM => Theme::windowpane(system_is_dark),
-        THEME_DARK => Theme::windowpane(true),
-        THEME_LIGHT => Theme::windowpane(false),
+        THEME_SYSTEM => Theme::crust(system_is_dark),
+        // Also the names saved while the app was called Windowpane.
+        THEME_DARK | "Windowpane Dark" => Theme::crust(true),
+        THEME_LIGHT | "Windowpane Light" => Theme::crust(false),
         "Ayu Dark" => Theme::ayu(true),
         "Ayu Light" => Theme::ayu(false),
         name => match cx
@@ -405,7 +406,7 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
                 theme_error = Some(format!(
                     "No theme \"{name}\" in the themes folder; following the system appearance."
                 ));
-                Theme::windowpane(system_is_dark)
+                Theme::crust(system_is_dark)
             }
         },
     };
@@ -661,7 +662,7 @@ mod tests {
     #[test]
     fn setting_a_value_keeps_comments_and_other_keys() {
         let updated = set_top_level_value(DEFAULT_FILE, "theme", &json!(THEME_LIGHT));
-        assert!(updated.contains(r#""theme": "Windowpane Light""#));
+        assert!(updated.contains(r#""theme": "Crust Light""#));
         assert!(updated.contains("// \"system\" follows the system"));
         assert_eq!(parse(&updated).unwrap().theme, THEME_LIGHT);
 

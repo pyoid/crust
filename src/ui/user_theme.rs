@@ -436,7 +436,7 @@ mod tests {
             }
         };
         for dark in [false, true] {
-            check(if dark { "Windowpane Dark" } else { "Windowpane Light" }, &Theme::windowpane(dark).colors);
+            check(if dark { "Crust Dark" } else { "Crust Light" }, &Theme::crust(dark).colors);
         }
         for theme in bundled() {
             check(&theme.name.clone(), &theme.theme().colors);

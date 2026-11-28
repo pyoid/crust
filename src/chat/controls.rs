@@ -9,8 +9,8 @@ use super::{ChatView, CyclePermission};
 use crate::settings::{self, Settings};
 use crate::ui::prelude::*;
 
-pub(super) const TODOS_KEY: &str = "windowpane:todos";
-pub(super) const GOAL_KEY: &str = "windowpane:goal";
+pub(super) const TODOS_KEY: &str = "crust:todos";
+pub(super) const GOAL_KEY: &str = "crust:goal";
 
 /// (setting value, label, what it does, icon).
 const MODES: [(&str, &str, &str, IconName); 5] = [

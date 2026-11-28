@@ -50,7 +50,7 @@ actions!(
 fn main() {
     migrate_data_directory();
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("windowpane {}", env!("CARGO_PKG_VERSION"));
+        println!("crust {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     // Release tooling: the pi versions this build supports, as JSON.
@@ -63,7 +63,9 @@ fn main() {
     // the link as the argument (resources/pi-gpui.desktop).
     let initial_link = std::env::args()
         .nth(1)
-        .filter(|argument| argument.starts_with("pi-gpui:") || argument.starts_with("windowpane:"));
+        .filter(|argument| {
+            ["pi-gpui:", "windowpane:", "crust:"].iter().any(|scheme| argument.starts_with(scheme))
+        });
     let initial_workspace = std::env::args_os()
         .nth(1)
         .filter(|_| initial_link.is_none())
@@ -71,11 +73,11 @@ fn main() {
         .map(|path| match path.canonicalize().map(crate::sessions::plain_path) {
             Ok(path) if path.is_dir() => path,
             Ok(path) => {
-                eprintln!("windowpane: {} is not a directory", path.display());
+                eprintln!("crust: {} is not a directory", path.display());
                 std::process::exit(1);
             }
             Err(error) => {
-                eprintln!("windowpane: {}: {error}", path.display());
+                eprintln!("crust: {}: {error}", path.display());
                 std::process::exit(1);
             }
         });
@@ -121,7 +123,7 @@ fn main() {
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         cx.on_action(|_: &About, cx| {
-            cx.open_url("https://github.com/pyoid/windowpane");
+            cx.open_url("https://github.com/pyoid/crust");
         });
         cx.on_action(|_: &Quit, cx| cx.quit());
         updater::AutoUpdater::init(cx);
@@ -142,7 +144,7 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Draw our own title bar; macOS keeps the traffic lights.
             titlebar: Some(TitlebarOptions {
-                title: Some("Windowpane".into()),
+                title: Some("Crust".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(12.), px(11.))),
             }),
@@ -150,7 +152,7 @@ fn main() {
             // (window_frame.rs); app_id matches the .desktop file for the icon.
             window_decorations: (!cfg!(target_os = "macos"))
                 .then_some(gpui::WindowDecorations::Client),
-            app_id: Some("windowpane".into()),
+            app_id: Some("crust".into()),
             ..Default::default()
         };
 
@@ -159,7 +161,7 @@ fn main() {
         }) {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("windowpane: failed to open a window: {error:#}");
+                eprintln!("crust: failed to open a window: {error:#}");
                 cx.quit();
                 return;
             }
@@ -177,7 +179,7 @@ fn main() {
             }
         });
         if let Err(error) = focused {
-            eprintln!("windowpane: failed to focus the window: {error:#}");
+            eprintln!("crust: failed to focus the window: {error:#}");
         }
         #[cfg(all(debug_assertions, target_os = "macos"))]
         automation::start(window.into(), cx);
@@ -201,8 +203,9 @@ fn main() {
     });
 }
 
-/// Keeps projects and settings across renames: "Pi GPU UI", then "Pi GPUI",
-/// now Windowpane. Moves the newest old folder into place once.
+/// Keeps projects and settings across renames: "Pi GPU UI", then "Pi GPUI".
+/// Moves the newest old folder into place once. (A Windowpane folder is used
+/// where it is, see `sessions::app_data_directory`.)
 fn migrate_data_directory() {
     let Some(new) = sessions::app_data_directory() else {
         return;
@@ -216,7 +219,7 @@ fn migrate_data_directory() {
     for old in ["pi-gpui", "pi-gpu-ui"].map(|name| parent.join(name)) {
         if old.is_dir() {
             if let Err(error) = std::fs::rename(&old, &new) {
-                eprintln!("windowpane: could not move {}: {error}", old.display());
+                eprintln!("crust: could not move {}: {error}", old.display());
             }
             return;
         }
@@ -228,20 +231,20 @@ fn app_menus() -> Vec<Menu> {
     use crate::text_input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     vec![
         Menu {
-            name: "Windowpane".into(),
+            name: "Crust".into(),
             items: vec![
-                MenuItem::action("About Windowpane", About),
+                MenuItem::action("About Crust", About),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", hub::OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Windowpane", Hide),
+                MenuItem::action("Hide Crust", Hide),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Windowpane", Quit),
+                MenuItem::action("Quit Crust", Quit),
             ],
         },
         Menu {

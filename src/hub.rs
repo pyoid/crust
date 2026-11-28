@@ -479,11 +479,11 @@ impl HubView {
                     let current = updater.read(cx).current_version();
                     this.notice = match result {
                         UpdateStatus::UpToDate | UpdateStatus::Idle => Some((
-                            format!("Windowpane {current} is up to date."),
+                            format!("Crust {current} is up to date."),
                             Color::Default,
                         )),
                         UpdateStatus::Ready(version) => Some((
-                            format!("Windowpane {version} is ready: use \"Restart to update\" in the title bar."),
+                            format!("Crust {version} is ready: use \"Restart to update\" in the title bar."),
                             Color::Default,
                         )),
                         UpdateStatus::Failed(error) => {
@@ -621,7 +621,7 @@ impl HubView {
         if let Some(previous) = updated_from {
             this.notice = Some((
                 format!(
-                    "Updated to Windowpane {} (from {previous}).",
+                    "Updated to Crust {} (from {previous}).",
                     env!("CARGO_PKG_VERSION")
                 ),
                 Color::Default,
@@ -711,7 +711,7 @@ impl HubView {
                 match result {
                     Ok(installation) => {
                         eprintln!(
-                            "windowpane: reloading open sessions with pi {}",
+                            "crust: reloading open sessions with pi {}",
                             installation.version
                         );
                         let version = installation.version;
@@ -732,7 +732,7 @@ impl HubView {
                         this.check_pi_updates(cx);
                     }
                     Err(error) => {
-                        eprintln!("windowpane: {error}");
+                        eprintln!("crust: {error}");
                         this.installation = InstallationState::Failed(error);
                     }
                 }
@@ -814,7 +814,7 @@ impl HubView {
                 match result {
                     Ok(installation) => {
                         eprintln!(
-                            "windowpane: using pi {} from {}",
+                            "crust: using pi {} from {}",
                             installation.version,
                             installation.executable.display()
                         );
@@ -830,7 +830,7 @@ impl HubView {
                         }
                     }
                     Err(error) => {
-                        eprintln!("windowpane: {error}");
+                        eprintln!("crust: {error}");
                         this.installation = InstallationState::Failed(error);
                     }
                 }
@@ -1704,7 +1704,7 @@ impl HubView {
         let write = cx.background_spawn(async move { write_atomically(&state_path, &state) });
         self._save_task = cx.spawn(async move |this, cx| {
             if let Err(error) = write.await {
-                eprintln!("windowpane: saving workspaces failed: {error}");
+                eprintln!("crust: saving workspaces failed: {error}");
                 this.update(cx, |this, cx| {
                     this.notice = Some((
                         format!("Could not save the project list: {error}"),
@@ -2301,10 +2301,10 @@ impl HubView {
                 cx.notify();
             },
         ));
-        let about = item("app-menu-about", "About Windowpane", None).on_click(cx.listener(
+        let about = item("app-menu-about", "About Crust", None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
-                cx.open_url("https://github.com/pyoid/windowpane");
+                cx.open_url("https://github.com/pyoid/crust");
                 cx.notify();
             },
         ));
@@ -3311,7 +3311,7 @@ impl HubView {
                 IconName::Terminal,
                 Color::Muted,
                 "Install pi to get started".to_string(),
-                "Windowpane is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
+                "Crust is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
             ),
             pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => (
                 IconName::Warning,
@@ -3328,7 +3328,7 @@ impl HubView {
                 Color::Accent,
                 format!("pi {}.{} is newer than this app", installation.version.major, installation.version.minor),
                 format!(
-                    "This version of Windowpane supports pi {}.x. A newer app version may support pi {}.",
+                    "This version of Crust supports pi {}.x. A newer app version may support pi {}.",
                     pi::MIN_PI.major,
                     installation.version.major
                 ),
@@ -4024,7 +4024,7 @@ impl HubView {
                     // Top of Settings: what pi is, how much you see, when it asks.
                     .child(group("Pi experience".into()))
                     .child(
-                        Label::new("What Windowpane adds to pi. pi can change this too, if you ask.")
+                        Label::new("What Crust adds to pi. pi can change this too, if you ask.")
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
@@ -4520,7 +4520,7 @@ impl HubView {
         };
         let (note, color, allowed) = match pi_updates::compatibility(latest) {
             pi_updates::PiCompatibility::Supported => (
-                "Works with this version of Windowpane.".to_string(),
+                "Works with this version of Crust.".to_string(),
                 Color::Success,
                 true,
             ),
@@ -4535,7 +4535,7 @@ impl HubView {
             ),
             pi_updates::PiCompatibility::NeedsAppUpdate => (
                 format!(
-                    "This app supports pi {}.x. Update Windowpane first, or wait for a version that supports pi {}.",
+                    "This app supports pi {}.x. Update Crust first, or wait for a version that supports pi {}.",
                     pi::MIN_PI.major,
                     latest.major
                 ),
@@ -4720,7 +4720,7 @@ impl HubView {
                 };
                 (chat.title(), status)
             }
-            None => ("Windowpane".to_string(), None),
+            None => ("Crust".to_string(), None),
         };
         // Leave the centred search its space: about 7.5 px per character.
         let title_room = (f32::from(window.viewport_size().width) / 2. - 260.).max(80.);
@@ -4932,7 +4932,7 @@ impl HubView {
                 Button::new("restart-to-update", "Restart to update")
                     .icon(IconName::Refresh)
                     .style(ButtonStyle::Tinted(TintColor::Accent))
-                    .tooltip(Tooltip::text(format!("Windowpane {version} is downloaded")))
+                    .tooltip(Tooltip::text(format!("Crust {version} is downloaded")))
                     .on_click(cx.listener(|this, _, window, cx| this.restart_to_update(window, cx)))
                     .into_any_element(),
             ),
@@ -5241,7 +5241,7 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
     let state: Value = match serde_json::from_slice(&bytes) {
         Ok(state) => state,
         Err(error) => {
-            eprintln!("windowpane: ignoring unreadable {}: {error}", path.display());
+            eprintln!("crust: ignoring unreadable {}: {error}", path.display());
             return Vec::new();
         }
     };

@@ -384,10 +384,10 @@ pub fn spawn_pi(
     command
         .current_dir(workspace)
         .env("PATH", path_with_executable_dir(&installation.executable))
-        // Where the bridge's `windowpane_theme` tool writes new themes.
-        .env("WINDOWPANE_THEMES_DIR", crate::settings::themes_directory())
+        // Where the bridge's `crust_theme` tool writes new themes.
+        .env("CRUST_THEMES_DIR", crate::settings::themes_directory())
         // The agent plugin reads modes from here, and may edit it.
-        .env("WINDOWPANE_SETTINGS", crate::settings::path());
+        .env("CRUST_SETTINGS", crate::settings::path());
     JsonlProcess::spawn(&mut command)
 }
 
@@ -407,12 +407,12 @@ pub fn bridge_extension() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// The Windowpane agent plugin (`extensions/windowpane-agent.ts`), written
+/// The Crust agent plugin (`extensions/crust-agent.ts`), written
 /// next to the bridge the same way.
 pub fn agent_extension() -> Option<&'static Path> {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        write_extension("windowpane-agent.ts", include_str!("../extensions/windowpane-agent.ts"))
+        write_extension("crust-agent.ts", include_str!("../extensions/crust-agent.ts"))
     })
     .as_deref()
 }
@@ -424,7 +424,7 @@ fn write_extension(name: &str, source: &str) -> Option<PathBuf> {
     if std::fs::read_to_string(&path).ok().as_deref() != Some(source) {
         let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, source));
         if let Err(error) = written {
-            eprintln!("windowpane: could not write {name}: {error}");
+            eprintln!("crust: could not write {name}: {error}");
             return None;
         }
     }

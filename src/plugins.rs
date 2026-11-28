@@ -342,7 +342,7 @@ impl PluginRegistry {
             self.start(plugin_id, cx);
         }
         eprintln!(
-            "windowpane: loaded {} plugin(s): {}",
+            "crust: loaded {} plugin(s): {}",
             self.plugins.len(),
             self.plugins
                 .iter()
@@ -352,7 +352,7 @@ impl PluginRegistry {
         );
         if !errors.is_empty() {
             for error in &errors {
-                eprintln!("windowpane: plugin not loaded: {error}");
+                eprintln!("crust: plugin not loaded: {error}");
             }
             cx.emit(PluginEvent::Notify {
                 message: format!("Plugins not loaded: {}", errors.join("; ")),
@@ -611,14 +611,14 @@ impl PluginRegistry {
                 .map(|text| SharedString::from(text.to_string()))
         };
         let (Some(id), Some(call_id)) = (text("id"), text("callId")) else {
-            eprintln!("windowpane: plugin {plugin_id}: a prompt needs an id and a callId");
+            eprintln!("crust: plugin {plugin_id}: a prompt needs an id and a callId");
             return;
         };
         let form = match is_form.then(|| PromptForm::parse(params)).transpose() {
             Ok(form) => form.map(Arc::new),
             Err(error) => {
                 // The plugin's tool is waiting: tell it the form will not show.
-                eprintln!("windowpane: plugin {plugin_id}: {error}");
+                eprintln!("crust: plugin {plugin_id}: {error}");
                 let params = json!({ "id": id, "cancelled": true, "error": error });
                 self.send(
                     plugin_id,
@@ -942,7 +942,7 @@ impl PluginRegistry {
         });
         match spawned {
             Ok((process, receiver)) => {
-                eprintln!("windowpane: started plugin {plugin_id}");
+                eprintln!("crust: started plugin {plugin_id}");
                 let initialize = json!({
                     "method": "initialize",
                     "params": {
@@ -1013,7 +1013,7 @@ impl PluginRegistry {
                     }
                 }
                 JsonlMessage::Malformed(line) => {
-                    eprintln!("windowpane: plugin {plugin_id} wrote non-JSON: {line}");
+                    eprintln!("crust: plugin {plugin_id} wrote non-JSON: {line}");
                 }
                 JsonlMessage::Exited {
                     status,
@@ -1098,7 +1098,7 @@ impl PluginRegistry {
                     .retain(|prompt| !(prompt.plugin_id == *plugin_id && prompt.id == id));
             }
             "log" => eprintln!(
-                "windowpane: plugin {plugin_id}: {}",
+                "crust: plugin {plugin_id}: {}",
                 params["message"].as_str().unwrap_or_default()
             ),
             // Unknown methods are ignored so the protocol can grow.
@@ -1136,7 +1136,7 @@ impl PluginRegistry {
         };
         plugin.state = PluginState::Stopped;
         let name = plugin.name.clone();
-        eprintln!("windowpane: plugin {plugin_id} exited ({status:?})");
+        eprintln!("crust: plugin {plugin_id} exited ({status:?})");
         if status.is_some_and(|status| !status.success()) {
             let details = stderr_tail.lines().last().unwrap_or_default().to_string();
             self.notify(
@@ -1147,7 +1147,7 @@ impl PluginRegistry {
     }
 
     fn notify(&mut self, message: String, cx: &mut Context<Self>) {
-        eprintln!("windowpane: {message}");
+        eprintln!("crust: {message}");
         cx.emit(PluginEvent::Notify {
             message,
             color: Color::Error,

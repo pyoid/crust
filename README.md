@@ -1,28 +1,28 @@
 <div align="center">
 
-# Windowpane
+# Crust
 
 **A fast, native desktop app for the [pi](https://github.com/earendil-works/pi) coding agent, built for Windows.**
 Everything is a plugin, and pi can change any of it while you work.
 
-[![Stars](https://img.shields.io/github/stars/pyoid/windowpane?style=flat&logo=github&color=7ea8ff)](https://github.com/pyoid/windowpane/stargazers)
-[![Release](https://img.shields.io/github/v/release/pyoid/windowpane?style=flat&color=7ea8ff)](https://github.com/pyoid/windowpane/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/pyoid/windowpane/total?style=flat&color=7ea8ff)](https://github.com/pyoid/windowpane/releases)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat&logo=windows)](https://github.com/pyoid/windowpane/releases/latest)
+[![Stars](https://img.shields.io/github/stars/pyoid/crust?style=flat&logo=github&color=7ea8ff)](https://github.com/pyoid/crust/stargazers)
+[![Release](https://img.shields.io/github/v/release/pyoid/crust?style=flat&color=7ea8ff)](https://github.com/pyoid/crust/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/pyoid/crust/total?style=flat&color=7ea8ff)](https://github.com/pyoid/crust/releases)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat&logo=windows)](https://github.com/pyoid/crust/releases/latest)
 [![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-b7410e?style=flat&logo=rust)](https://github.com/zed-industries/zed/tree/main/crates/gpui)
-[![License](https://img.shields.io/github/license/pyoid/windowpane?style=flat)](LICENSE)
+[![License](https://img.shields.io/github/license/pyoid/crust?style=flat)](LICENSE)
 [![Vibecoded](https://img.shields.io/badge/100%25-vibecoded-ff69b4?style=flat)](#vibecoded)
 
-[Download](https://github.com/pyoid/windowpane/releases/latest) · [How it works](#how-it-works) · [Plugins](docs/PLUGINS.md) · [Report a bug](https://github.com/pyoid/windowpane/issues/new)
+[Download](https://github.com/pyoid/crust/releases/latest) · [How it works](#how-it-works) · [Plugins](docs/PLUGINS.md) · [Report a bug](https://github.com/pyoid/crust/issues/new)
 
-<img src="docs/screenshots/theme-windowpane-dark.png" alt="Windowpane with a chat open in the dark theme" width="900">
+<img src="docs/screenshots/theme-crust-dark.png" alt="Crust with a chat open in the dark theme" width="900">
 
 </div>
 
 > [!IMPORTANT]
 > <a id="vibecoded"></a>**This whole project was vibecoded.** Every line was written by an AI (Claude Opus 5.5 in Claude Code) with a human pointing at what to build and what looked wrong. It is tested by running it, not by line-by-line review from a Rust or Windows expert. Treat it as an experimental build and please report what breaks.
 
-## Why Windowpane
+## Why Crust
 
 - **Native and quick.** Rust and GPUI (the UI engine behind Zed), drawn on the GPU. No Electron, no web view, no console windows.
 - **pi underneath, unchanged.** Your sign-ins, sessions, extensions and skills are pi's own, so the terminal and the app share everything.
@@ -36,8 +36,8 @@ Seventeen built-in themes, light and dark, with text contrast checked against WC
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/theme-windowpane-dark.png" alt="Windowpane Dark"><p align="center">Windowpane Dark</p></td>
-    <td><img src="docs/screenshots/theme-windowpane-light.png" alt="Windowpane Light"><p align="center">Windowpane Light</p></td>
+    <td><img src="docs/screenshots/theme-crust-dark.png" alt="Crust Dark"><p align="center">Crust Dark</p></td>
+    <td><img src="docs/screenshots/theme-crust-light.png" alt="Crust Light"><p align="center">Crust Light</p></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/theme-catppuccin-macchiato.png" alt="Catppuccin Macchiato"><p align="center">Catppuccin Macchiato</p></td>
@@ -99,23 +99,23 @@ One box for sessions, workspaces, actions, settings, permission modes and themes
 ## Install
 
 1. Install [pi](https://github.com/earendil-works/pi) (it needs [Node.js](https://nodejs.org)): `npm install -g @earendil-works/pi-coding-agent`
-2. Download `windowpane-*-windows-x86_64.zip` from [Releases](https://github.com/pyoid/windowpane/releases/latest), unzip it anywhere and run `windowpane.exe`.
+2. Download `crust-*-windows-x86_64.zip` from [Releases](https://github.com/pyoid/crust/releases/latest), unzip it anywhere and run `crust.exe`.
 
 Onboarding walks you through the look, your pi experience, an account and (optionally) gateways. Everything can be skipped.
 
 ## How it works
 
 ```
-┌──────────────────────── Windowpane (Rust, GPUI) ─────────────────────────┐
+┌──────────────────────── Crust (Rust, GPUI) ─────────────────────────┐
 │  sidebar · chat · composer · palette · settings · onboarding             │
 │                                                                          │
 │   settings.json  ◄── watched, applied on save ──►  you, Settings, or pi  │
-│   themes/*.json  ◄── watched ──────────────────►   pi's windowpane_theme │
+│   themes/*.json  ◄── watched ──────────────────►   pi's crust_theme │
 └──────┬──────────────────────────┬──────────────────────────┬────────────┘
        │ JSON lines (RPC)          │ JSON lines               │ node
        ▼                           ▼                          ▼
   pi --mode rpc               app plugins                pi's own auth
-  ├─ windowpane-agent.ts      (e.g. gateways:            (sign-in, keys,
+  ├─ crust-agent.ts      (e.g. gateways:            (sign-in, keys,
   │   experiences, plan,       Telegram, Discord,         usage limits)
   │   /goal, todo_write,       Slack)
   │   subagents, permissions
@@ -125,7 +125,7 @@ Onboarding walks you through the look, your pi experience, an account and (optio
 ```
 
 - **One pi per chat.** Each open chat is its own `pi --mode rpc` process. The app sends prompts and draws pi's event stream.
-- **The agent plugin** (`extensions/windowpane-agent.ts`) is loaded into every pi. It reads `settings.json` on each turn, so the experience, permission mode and auto-mode model take effect at once. It adds `/plan`, `/goal`, `todo_write` and `subagent`, and checks every tool call against the permission mode.
+- **The agent plugin** (`extensions/crust-agent.ts`) is loaded into every pi. It reads `settings.json` on each turn, so the experience, permission mode and auto-mode model take effect at once. It adds `/plan`, `/goal`, `todo_write` and `subagent`, and checks every tool call against the permission mode.
 - **Settings are a file.** `settings.json` (comments allowed) is the source of truth. The Settings page, a text editor and pi itself all edit the same file, and the app applies each save live. pi is told where it is, so "switch to the light theme" just works.
 - **App plugins** are any program that speaks JSON lines. They can add buttons, settings, live views, and drive sessions. The gateways plugin is one, so yours can be too. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -135,7 +135,7 @@ You need Rust (pinned in `rust-toolchain.toml`) and the MSVC build tools.
 
 ```powershell
 cargo build --release
-.\target\release\windowpane.exe
+.\target\release\crust.exe
 ```
 
 To try a build without touching your real setup (its own settings, sessions and sign-ins, fresh onboarding):
@@ -148,7 +148,7 @@ Run the tests with `cargo test`.
 
 ## Credits
 
-Windowpane started as a Windows fork of [Pi GPUI](https://github.com/bytesbay/pi-gpui) by Miroslaw Shpak and has since been rebuilt around its own design. It drives [pi](https://github.com/earendil-works/pi) and draws with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Icons are [Lucide](https://lucide.dev) (ISC), brand logos come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) and [Simple Icons](https://simpleicons.org) (CC0), and the code font is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL OFL 1.1).
+Crust started as a Windows fork of [Pi GPUI](https://github.com/bytesbay/pi-gpui) by Miroslaw Shpak and has since been rebuilt around its own design. It drives [pi](https://github.com/earendil-works/pi) and draws with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Icons are [Lucide](https://lucide.dev) (ISC), brand logos come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) and [Simple Icons](https://simpleicons.org) (CC0), and the code font is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL OFL 1.1).
 
 ## License
 

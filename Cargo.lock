@@ -1152,6 +1152,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "crust"
+version = "0.2.11"
+dependencies = [
+ "base64 0.23.1",
+ "block",
+ "futures",
+ "gpui",
+ "image",
+ "libc",
+ "objc",
+ "pulldown-cmark",
+ "raw-window-handle",
+ "regex",
+ "serde_json",
+ "syntect",
+ "two-face",
+ "unicode-segmentation",
+ "winresource",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6044,27 +6065,6 @@ name = "winapi-x86_64-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
-
-[[package]]
-name = "windowpane"
-version = "0.2.11"
-dependencies = [
- "base64 0.23.1",
- "block",
- "futures",
- "gpui",
- "image",
- "libc",
- "objc",
- "pulldown-cmark",
- "raw-window-handle",
- "regex",
- "serde_json",
- "syntect",
- "two-face",
- "unicode-segmentation",
- "winresource",
-]
 
 [[package]]
 name = "windows"

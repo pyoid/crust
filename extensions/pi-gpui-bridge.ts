@@ -1,5 +1,5 @@
 /**
- * Windowpane bridge.
+ * Crust bridge.
  *
  * Pi GPUI loads this file with `pi --mode rpc --extension <path>` for its
  * own pi processes only; nothing is installed. It fills two gaps in pi's RPC
@@ -28,16 +28,16 @@ type PlanLimit = { windowMinutes: number; usedPercent: number; resetsAt?: number
 export default function (pi: any) {
 	let limits: { provider: string; limits: PlanLimit[] } | undefined;
 
-	// Windowpane themes: the app watches this folder and lists new files in
+	// Crust themes: the app watches this folder and lists new files in
 	// Settings → Theme at once, no restart.
-	const themesDir: string | undefined = process.env.WINDOWPANE_THEMES_DIR;
+	const themesDir: string | undefined = process.env.CRUST_THEMES_DIR;
 	if (themesDir) {
 		const color = { type: "string", description: "Hex color, like #0f1115" };
 		pi.registerTool({
-			name: "windowpane_theme",
-			label: "Windowpane theme",
+			name: "crust_theme",
+			label: "Crust theme",
 			description:
-				"Create or update a color theme for the Windowpane app the user is chatting in. Six seed colors are enough; everything else is derived. The theme shows up in Settings → Theme immediately. Use it when the user asks for a new look, theme or color scheme.",
+				"Create or update a color theme for the Crust app the user is chatting in. Six seed colors are enough; everything else is derived. The theme shows up in Settings → Theme immediately. Use it when the user asks for a new look, theme or color scheme.",
 			parameters: {
 				type: "object",
 				properties: {

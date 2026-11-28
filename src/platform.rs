@@ -234,7 +234,7 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
         }
     };
     if let Err(error) = result {
-        eprintln!("windowpane: could not reveal {}: {error}", path.display());
+        eprintln!("crust: could not reveal {}: {error}", path.display());
     }
 }
 
@@ -268,7 +268,7 @@ pub fn open_in_editor(path: &std::path::Path) {
         }
     };
     if let Err(error) = result {
-        eprintln!("windowpane: could not open {}: {error}", path.display());
+        eprintln!("crust: could not open {}: {error}", path.display());
     }
 }
 

@@ -8,7 +8,7 @@
 //! Network and file work runs in background threads through tools that are
 //! always present (`curl`, plus `ditto` and `plutil` on macOS, `tar` on
 //! Linux), so no HTTP stack is linked. Updates only run from an installed app
-//! (`Windowpane.app` on macOS, `pi-gpui.app/` from the tarball on Linux);
+//! (`Crust.app` on macOS, `pi-gpui.app/` from the tarball on Linux);
 //! development builds never check.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::pi::Version;
 
-pub const REPOSITORY: &str = "pyoid/windowpane";
+pub const REPOSITORY: &str = "pyoid/crust";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(15);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -209,7 +209,7 @@ impl AutoUpdater {
 
     fn finish(&mut self, status: UpdateStatus, cx: &mut Context<Self>) {
         if let UpdateStatus::Failed(error) = &status {
-            eprintln!("windowpane: update check failed: {error}");
+            eprintln!("crust: update check failed: {error}");
         }
         if std::mem::take(&mut self.manual) {
             self.report(status.clone(), cx);
@@ -320,7 +320,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
         {
             Ok(compat) => compat,
             Err(error) => {
-                eprintln!("windowpane: skipping {} ({error})", release.version);
+                eprintln!("crust: skipping {} ({error})", release.version);
                 continue;
             }
         };
@@ -335,7 +335,7 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
     let output = crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "30"])
         .args(["-H", "Accept: application/vnd.github+json"])
-        .args(["-H", &format!("User-Agent: windowpane/{current}")])
+        .args(["-H", &format!("User-Agent: crust/{current}")])
         .arg(url)
         .output()
         .map_err(|error| format!("could not run curl: {error}"))?;
@@ -444,7 +444,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     let version = plist_value(&plist, "CFBundleShortVersionString")?;
     if identifier != BUNDLE_ID || Version::find_in(&version) != Some(release.version) {
         return Err(format!(
-            "the download is not Windowpane {} ({identifier} {version})",
+            "the download is not Crust {} ({identifier} {version})",
             release.version
         ));
     }
@@ -485,7 +485,7 @@ fn stage_linux(
     let reported = String::from_utf8_lossy(&output.stdout);
     if Version::find_in(&reported) != Some(release.version) {
         return Err(format!(
-            "the download is not Windowpane {} ({})",
+            "the download is not Crust {} ({})",
             release.version,
             reported.trim()
         ));
@@ -556,7 +556,7 @@ fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
-/// `…/Windowpane.app` when running from a bundle; on Linux the install folder
+/// `…/Crust.app` when running from a bundle; on Linux the install folder
 /// from the release tarball (`…/pi-gpui.app/bin/pi-gpui`). A binary a distro
 /// package put in `/usr/bin` is not one: its package manager updates it.
 fn running_bundle() -> Option<PathBuf> {

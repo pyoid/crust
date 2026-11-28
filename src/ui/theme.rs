@@ -215,9 +215,9 @@ impl Theme {
 }
 
 impl Theme {
-    /// Windowpane's own themes: neutral bluish greys, hairline borders and one
+    /// Crust's own themes: neutral bluish greys, hairline borders and one
     /// blue accent, the visual language of DeepSeek Harness's design platform.
-    pub fn windowpane(dark: bool) -> Self {
+    pub fn crust(dark: bool) -> Self {
         // Two layers (Windows' base + content): title bar and sidebar on `bg`,
         // the content area on `surface`, cards and inputs on `raised`. Every text
         // and status colour clears 4.5:1 on all three; strong borders and focus
@@ -298,7 +298,7 @@ impl Theme {
             }
         };
         Self {
-            name: SharedString::new_static(if dark { "Windowpane Dark" } else { "Windowpane Light" }),
+            name: SharedString::new_static(if dark { "Crust Dark" } else { "Crust Light" }),
             colors,
         }
     }
@@ -422,7 +422,7 @@ pub enum Color {
     Warning,
     Success,
     /// Text on an accent or danger fill: the content background, which both
-    /// Windowpane themes keep at 4.5:1 or more against the accent.
+    /// Crust themes keep at 4.5:1 or more against the accent.
     OnAccent,
 }
 

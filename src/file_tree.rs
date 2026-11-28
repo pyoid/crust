@@ -264,7 +264,7 @@ impl FilesPanel {
                         this.children.insert(directory, entries);
                     }
                     Err(error) => {
-                        eprintln!("windowpane: could not read {}: {error}", directory.display());
+                        eprintln!("crust: could not read {}: {error}", directory.display());
                         this.expanded.remove(&directory);
                     }
                 }

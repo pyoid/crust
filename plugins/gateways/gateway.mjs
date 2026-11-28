@@ -1,6 +1,6 @@
-// Windowpane gateways: chat with pi from Telegram, Discord and Slack.
+// Crust gateways: chat with pi from Telegram, Discord and Slack.
 //
-// Each conversation is a real Windowpane session (it shows in the sidebar
+// Each conversation is a real Crust session (it shows in the sidebar
 // and can be continued in the app). Only users listed in "Who may talk to
 // pi" are answered; anyone else gets their ID back so you can add them.
 // When pi asks permission, the question goes to the chat: reply yes or no.
@@ -110,7 +110,7 @@ const label = { telegram: "Telegram", discord: "Discord", slack: "Slack" };
 const status = (platform, text, tone, busy = false) =>
   notify("status.set", { id: platform, text: `${label[platform]} ${text}`, tone, busy });
 
-// ---- Conversations: one Windowpane session per chat ------------------------
+// ---- Conversations: one Crust session per chat ------------------------
 class Conversation {
   constructor(platform, chat, reply, title) {
     this.platform = platform;
@@ -196,7 +196,7 @@ async function chatsWorkspace() {
   const listing = await request("sessions.list", { limit: 1 });
   const projects = listing.projects ?? [];
   const chats = projects.find((project) => project.name === "Chats") ?? projects[0];
-  if (!chats) throw new Error("Add a folder in Windowpane first, or set one for gateway chats in Settings.");
+  if (!chats) throw new Error("Add a folder in Crust first, or set one for gateway chats in Settings.");
   return chats.path;
 }
 
@@ -207,7 +207,7 @@ function receive(platform, { chat, user, name, text, reply }) {
     const key = `${platform}:${user}`;
     if (Date.now() - (warned.get(key) ?? 0) > 3_600_000) {
       warned.set(key, Date.now());
-      reply(`This pi is private. Your ID is ${platform}:${user}. Ask its owner to add it in Windowpane, Settings, Gateways.`).catch(() => {});
+      reply(`This pi is private. Your ID is ${platform}:${user}. Ask its owner to add it in Crust, Settings, Gateways.`).catch(() => {});
       notify("notify", { message: `${name} (${platform}:${user}) messaged your ${label[platform]} bot. Add that ID under Gateways to let them in.`, tone: "info" });
     }
     return;
@@ -310,7 +310,7 @@ function startDiscord(token) {
         heartbeat = setInterval(() => socket.send(JSON.stringify({ op: 1, d: sequence })), payload.d.heartbeat_interval);
         // Guild messages, direct messages and message content.
         const intents = (1 << 9) | (1 << 12) | (1 << 15);
-        socket.send(JSON.stringify({ op: 2, d: { token, intents, properties: { os: process.platform, browser: "windowpane", device: "windowpane" } } }));
+        socket.send(JSON.stringify({ op: 2, d: { token, intents, properties: { os: process.platform, browser: "crust", device: "crust" } } }));
       } else if (payload.op === 0 && payload.t === "READY") {
         self = payload.d.user;
         status("discord", self.username, "success");

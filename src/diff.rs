@@ -164,7 +164,7 @@ impl DiffPanel {
                     Ok(Some(changes)) => State::Loaded(changes),
                     Ok(None) => State::NotARepository,
                     Err(error) => {
-                        eprintln!("windowpane: git diff failed: {error}");
+                        eprintln!("crust: git diff failed: {error}");
                         State::Failed(error)
                     }
                 };
