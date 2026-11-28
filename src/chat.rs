@@ -422,6 +422,8 @@ pub struct ChatView {
     navigating: Option<(String, Option<String>)>,
     usage_stats: Option<usage::Stats>,
     usage_extra: Option<usage::Extra>,
+    /// Settings that change row heights, as of the last measure.
+    layout_key: LayoutKey,
     /// The permission menu under its chip is open.
     permission_menu: bool,
     /// The agent plugin's task list and goal, pinned above the composer.
@@ -523,14 +525,19 @@ impl ChatView {
             cx.notify();
         });
         let appearance_subscriptions = [
+            // Only what changes row heights needs a re-measure; colours (the
+            // theme) and other settings just repaint, so the scroll stays put.
             cx.observe_global::<crate::settings::Settings>(|this, cx| {
-                this.list_state.reset(this.rows.len());
+                let key = layout_key(cx);
+                if key != this.layout_key {
+                    this.layout_key = key;
+                    let top = this.list_state.logical_scroll_top();
+                    this.list_state.reset(this.rows.len());
+                    this.list_state.scroll_to(top);
+                }
                 cx.notify();
             }),
-            cx.observe_global::<crate::ui::Theme>(|this, cx| {
-                this.list_state.reset(this.rows.len());
-                cx.notify();
-            }),
+            cx.observe_global::<crate::ui::Theme>(|_, cx| cx.notify()),
         ];
         let focus_handle = cx.focus_handle();
         // Relative file links in answers point into the project.
@@ -561,6 +568,7 @@ impl ChatView {
             navigating: None,
             usage_stats: None,
             usage_extra: None,
+            layout_key: layout_key(cx),
             permission_menu: false,
             tasks: Vec::new(),
             goal: String::new(),
@@ -4268,4 +4276,18 @@ fn thinking_label(level: &str) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+/// Fonts, sizes and verbosity: the settings that change how tall rows are.
+type LayoutKey = (SharedString, u32, SharedString, u32, String);
+
+fn layout_key(cx: &App) -> LayoutKey {
+    let settings = crate::settings::Settings::get(cx);
+    (
+        settings.ui_font_family.clone(),
+        settings.agent_font_size.to_bits(),
+        settings.buffer_font_family.clone(),
+        settings.buffer_font_size.to_bits(),
+        settings.verbosity.clone(),
+    )
 }
