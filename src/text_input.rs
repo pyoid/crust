@@ -316,6 +316,8 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     single_line: bool,
+    /// Multi-line, but sized like a one-line field (e.g. the commit message).
+    compact: bool,
     /// Shows a dot per character (passwords, keys); copy and cut do nothing.
     masked: bool,
     /// Up and Down go to the parent even in a multi-line field (e.g. while a
@@ -358,6 +360,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             single_line: false,
+            compact: false,
             masked: false,
             vertical_passthrough: false,
             edge_passthrough: false,
@@ -385,6 +388,11 @@ impl TextInput {
     /// are sent as paths (see `submit_text`).
     pub fn with_attachments(mut self) -> Self {
         self.attachments_enabled = true;
+        self
+    }
+
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -1738,6 +1746,7 @@ impl Render for TextInput {
             MAX_VISIBLE_LINES
         };
         let preview = self.render_chip_preview(cx);
+        let small = self.single_line || self.compact;
         div()
             .id("text-input")
             .flex()
@@ -1789,7 +1798,7 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .text_size(px(if self.single_line { 13. } else { 15. }))
+            .text_size(px(if small { 13. } else { 15. }))
             .line_height(px(LINE_HEIGHT))
             .child(
                 div()
@@ -1799,8 +1808,8 @@ impl Render for TextInput {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll_handle)
                     // Single-line fields sit inside other controls: compact.
-                    .px(px(if self.single_line { 8. } else { 12. }))
-                    .py(px(if self.single_line { 3. } else { 9. }))
+                    .px(px(if small { 8. } else { 12. }))
+                    .py(px(if small { 3. } else { 9. }))
                     .child(TextElement { input: cx.entity() }),
             )
     }

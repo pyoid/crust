@@ -129,11 +129,75 @@ fn parse_branch(status: &str) -> Branch {
     branch
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GitAction {
+    /// Writes a commit message with pi into the message box.
+    Generate,
     Commit,
     Push,
     PullRequest,
+}
+
+impl GitAction {
+    fn commits(self) -> bool {
+        matches!(self, Self::Commit)
+    }
+
+    fn pushes(self) -> bool {
+        matches!(self, Self::Push)
+    }
+
+    fn opens_pull_request(self) -> bool {
+        matches!(self, Self::PullRequest)
+    }
+}
+
+const COMMIT_PROMPT: &str = "Write a git commit message for the changes below. Use Conventional Commits: \
+a `type(scope): subject` line in lowercase, imperative, at most 72 characters, then a blank line and \
+a short body only if the change needs explaining. Reply with the message only.\n\n";
+/// How much of the diff the model sees.
+const COMMIT_DIFF_CHARS: usize = 12_000;
+
+/// The prompt for a commit message: the diff against HEAD (staged or not)
+/// and the names of new files, cut to `COMMIT_DIFF_CHARS`.
+fn commit_prompt(root: &Path) -> Result<String, String> {
+    let base = head_or_empty_tree(root)?;
+    let mut changes = git(root, &["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--stat", "--patch", &base])
+        .map_err(GitError::message)?;
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard"]).map_err(GitError::message)?;
+    if !untracked.trim().is_empty() {
+        changes.push_str("\nNew files:\n");
+        changes.push_str(&untracked);
+    }
+    if changes.trim().is_empty() {
+        return Err("There are no changes to describe.".to_string());
+    }
+    if let Some((cut, _)) = changes.char_indices().nth(COMMIT_DIFF_CHARS) {
+        changes.truncate(cut);
+        changes.push_str("\n[diff truncated]");
+    }
+    Ok(format!("{COMMIT_PROMPT}{changes}"))
+}
+
+/// The model's answer without code fences or quotes around it.
+fn clean_commit_message(answer: &str) -> String {
+    let lines: Vec<&str> = answer.lines().filter(|line| !line.trim_start().starts_with("```")).collect();
+    lines.join("\n").trim().trim_matches(|character| character == '"' || character == '`').trim().to_string()
+}
+
+fn generate_commit_message(root: &Path) -> Result<String, String> {
+    let message = clean_commit_message(&crate::pi::ask(root, commit_prompt(root)?)?);
+    if message.is_empty() { Err("pi gave no commit message".to_string()) } else { Ok(message) }
+}
+
+/// HEAD, or the empty tree in a repository without commits.
+fn head_or_empty_tree(root: &Path) -> Result<String, String> {
+    match git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(_) => Ok("HEAD".to_string()),
+        Err(_) => git(root, &["hash-object", "-t", "tree", "/dev/null"])
+            .map(|tree| tree.trim().to_string())
+            .map_err(GitError::message),
+    }
 }
 
 enum State {
@@ -167,7 +231,8 @@ pub struct DiffPanel {
 
 impl DiffPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let commit_message = cx.new(|cx| TextInput::single_line("Commit message", cx));
+        // Multi-line, so a generated message keeps its body; Enter still commits.
+        let commit_message = cx.new(|cx| TextInput::new("Commit message", cx).compact());
         cx.observe(&commit_message, |_, _, cx| cx.notify()).detach();
         let branch_picker = cx.new(BranchPicker::new);
         cx.subscribe(&branch_picker, |this, _, _: &BranchSwitched, cx| this.reload(cx)).detach();
@@ -239,43 +304,67 @@ impl DiffPanel {
         let root = changes.root.clone();
         let upstream = changes.branch.upstream;
         let message = self.commit_message.read(cx).text().trim().to_string();
-        if action == GitAction::Commit && message.is_empty() {
-            return;
-        }
         self.git_running = Some(action);
         self.git_result = None;
         let work = cx.background_spawn(async move {
-            match action {
-                GitAction::Commit => git(&root, &["add", "--all"])
-                    .and_then(|_| git(&root, &["commit", "--quiet", "-m", &message]))
-                    .map(|_| "Committed.".to_string()),
-                GitAction::Push if upstream => git(&root, &["push", "--quiet"]).map(|_| "Pushed.".to_string()),
-                GitAction::Push => git(&root, &["push", "--quiet", "--set-upstream", "origin", "HEAD"])
-                    .map(|_| "Pushed and set the upstream.".to_string()),
-                // gh fills the title and body from the commits and opens the browser to finish.
-                GitAction::PullRequest => run(&root, "gh", &["pr", "create", "--fill", "--web"])
-                    .map(|_| "Opened the pull request form in your browser.".to_string()),
+            if action == GitAction::Generate {
+                return generate_commit_message(&root);
             }
-            .map_err(|error| match error {
-                GitError::Spawn(_) if action == GitAction::PullRequest => {
-                    "Install the GitHub CLI (gh) and run `gh auth login` to open pull requests.".to_string()
-                }
-                error => error.message(),
-            })
+            let mut done = Vec::new();
+            // Each step says what already happened when a later one fails.
+            let failed = |done: &[&str], error: String| match done.last() {
+                Some(_) => format!("{}, then: {error}", done.join(", ")),
+                None => error,
+            };
+            if action.commits() {
+                // An empty message box: pi writes the message.
+                let message = if message.is_empty() { generate_commit_message(&root)? } else { message };
+                git(&root, &["add", "--all"])
+                    .and_then(|_| git(&root, &["commit", "--quiet", "-m", &message]))
+                    .map_err(GitError::message)?;
+                done.push("Committed");
+            }
+            if action.pushes() {
+                let pushed = if upstream {
+                    git(&root, &["push", "--quiet"])
+                } else {
+                    git(&root, &["push", "--quiet", "--set-upstream", "origin", "HEAD"])
+                };
+                pushed.map_err(|error| failed(&done, error.message()))?;
+                done.push(if upstream { "pushed" } else { "published the branch" });
+            }
+            if action.opens_pull_request() {
+                // gh fills the title and body from the commits and opens the browser to finish.
+                run(&root, "gh", &["pr", "create", "--fill", "--web"]).map_err(|error| {
+                    let error = match error {
+                        GitError::Spawn(_) => "Install the GitHub CLI (gh) and run `gh auth login` to open pull requests.".to_string(),
+                        error => error.message(),
+                    };
+                    failed(&done, error)
+                })?;
+                done.push("opened the pull request form in your browser");
+            }
+            let summary = done.join(", ");
+            let mut letters = summary.chars();
+            Ok(letters.next().map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str())).unwrap_or_default())
         });
         self._git_task = cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.git_running = None;
-                this.git_result = Some(match result {
+                this.git_result = match result {
+                    Ok(message) if action == GitAction::Generate => {
+                        this.commit_message.update(cx, |input, cx| input.set_text(message, cx));
+                        None
+                    }
                     Ok(done) => {
-                        if action == GitAction::Commit {
+                        if action.commits() {
                             this.commit_message.update(cx, |input, cx| input.clear(cx));
                         }
-                        (done, Color::Success)
+                        Some((done, Color::Success))
                     }
-                    Err(error) => (error, Color::Error),
-                });
+                    Err(error) => Some((error, Color::Error)),
+                };
                 this.refreshing = false;
                 this.refresh(cx);
             })
@@ -289,7 +378,6 @@ impl DiffPanel {
         let colors = cx.theme().colors.clone();
         let branch = &changes.branch;
         let has_changes = !changes.files.is_empty();
-        let has_message = !self.commit_message.read(cx).text().trim().is_empty();
         let running = self.git_running;
         let can_push = branch.name.is_some() && (branch.ahead > 0 || (!branch.upstream && !has_changes));
         let sync = match (branch.ahead, branch.behind) {
@@ -338,17 +426,19 @@ impl DiffPanel {
                     }),
             )
             .when(has_changes, |this| {
+                let committing = running.is_some_and(GitAction::commits);
+                let busy = running.is_some();
                 this.child(
                     h_flex()
+                        .items_start()
                         .gap(px(6.))
                         .child(
-                            div()
+                            h_flex()
                                 .flex_1()
                                 .min_w(px(0.))
-                                .h(px(28.))
-                                .px(px(8.))
-                                .flex()
-                                .items_center()
+                                .min_h(px(32.))
+                                .items_start()
+                                .pr(px(4.))
                                 .rounded(px(6.))
                                 .bg(colors.element_background)
                                 .text_size(px(12.5))
@@ -356,14 +446,25 @@ impl DiffPanel {
                                 .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
                                     this.run_git_action(GitAction::Commit, cx)
                                 }))
-                                .child(self.commit_message.clone()),
+                                .child(div().flex_1().min_w(px(0.)).py(px(2.)).child(self.commit_message.clone()))
+                                .child(
+                                    div().pt(px(4.)).child(
+                                        IconButton::new("git-generate", IconName::Sparkle)
+                                            .size(ButtonSize::Compact)
+                                            .icon_size(IconSize::XSmall)
+                                            .loading(running == Some(GitAction::Generate))
+                                            .disabled(busy && running != Some(GitAction::Generate))
+                                            .tooltip(Tooltip::text("Write the message with pi"))
+                                            .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Generate, cx))),
+                                    ),
+                                ),
                         )
                         .child(
                             Button::new("git-commit", "Commit")
                                 .style(ButtonStyle::Tinted(TintColor::Accent))
-                                .disabled(!has_message)
-                                .loading(running == Some(GitAction::Commit))
-                                .tooltip(Tooltip::text("Stage every change and commit"))
+                                .loading(committing)
+                                .disabled(busy && !committing)
+                                .tooltip(Tooltip::text("Stage every change and commit. With no message, pi writes one."))
                                 .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Commit, cx))),
                         ),
                 )
@@ -802,13 +903,7 @@ fn load_changes(workspace: &Path, since: Option<&str>) -> Result<Option<Changes>
         return Ok(Some(Changes { root, files, branch }));
     }
     // A fresh repository has no HEAD yet: compare with the empty tree.
-    let base = match git(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        Ok(_) => "HEAD".to_string(),
-        Err(_) => git(&root, &["hash-object", "-t", "tree", "/dev/null"])
-            .map_err(GitError::message)?
-            .trim()
-            .to_string(),
-    };
+    let base = head_or_empty_tree(&root)?;
     let diff = git(
         &root,
         &[
@@ -1049,6 +1144,14 @@ mod tests {
         );
         let detached = parse_branch("# branch.oid abc\n# branch.head (detached)\n");
         assert_eq!(detached, Branch::default());
+    }
+
+    #[test]
+    fn commit_messages_lose_fences_and_quotes() {
+        assert_eq!(clean_commit_message("```\nfeat(diff): add pull\n\nBody.\n```\n"), "feat(diff): add pull\n\nBody.");
+        assert_eq!(clean_commit_message("\"fix: typo\""), "fix: typo");
+        assert_eq!(clean_commit_message("`chore: bump`"), "chore: bump");
+        assert_eq!(clean_commit_message("```text\n```"), "");
     }
 
     #[test]
