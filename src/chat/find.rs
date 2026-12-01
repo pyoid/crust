@@ -11,11 +11,23 @@ pub(super) struct FindBar {
     /// Position in the matching rows.
     current: usize,
     focus: bool,
+    /// The last scan: query, row count, last row's text length, matching rows.
+    /// shortcut: misses an edit to an older row that keeps the row count, add a rows revision if that happens.
+    cache: std::cell::RefCell<Option<(SharedString, usize, usize, Vec<usize>)>>,
     _subscription: Subscription,
 }
 
+fn row_text(row: &Row) -> Option<&str> {
+    match row {
+        Row::User { text, .. } => Some(text.as_ref()),
+        Row::Assistant { text, .. } => Some(text.as_str()),
+        _ => None,
+    }
+}
+
 impl ChatView {
-    /// Rows of user and assistant messages that contain the query.
+    /// Rows of user and assistant messages that contain the query. Scans
+    /// again only when the query or the rows change (a new row, streaming).
     fn find_rows(&self, cx: &App) -> Vec<usize> {
         let Some(find) = &self.find else {
             return Vec::new();
@@ -24,18 +36,24 @@ impl ChatView {
         if query.is_empty() {
             return Vec::new();
         }
-        self.rows
+        let last_len = self.rows.last().and_then(row_text).map_or(0, str::len);
+        let mut cache = find.cache.borrow_mut();
+        if let Some((cached, count, len, rows)) = cache.as_ref()
+            && *cached == query
+            && *count == self.rows.len()
+            && *len == last_len
+        {
+            return rows.clone();
+        }
+        let rows: Vec<usize> = self
+            .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| match row {
-                Row::User { text, .. } => !crate::selectable::find_offsets(text, &query).is_empty(),
-                Row::Assistant { text, .. } => {
-                    !crate::selectable::find_offsets(text, &query).is_empty()
-                }
-                _ => false,
-            })
+            .filter(|(_, row)| row_text(row).is_some_and(|text| !crate::selectable::find_offsets(text, &query).is_empty()))
             .map(|(index, _)| index)
-            .collect()
+            .collect();
+        *cache = Some((query, self.rows.len(), last_len, rows.clone()));
+        rows
     }
 
     pub fn open_find(&mut self, _: &FindInChat, _: &mut Window, cx: &mut Context<Self>) {
@@ -59,6 +77,7 @@ impl ChatView {
                     query: SharedString::default(),
                     current: 0,
                     focus: true,
+                    cache: Default::default(),
                     _subscription: subscription,
                 });
             }
