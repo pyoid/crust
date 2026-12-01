@@ -2,6 +2,7 @@
 
 mod controls;
 mod dialog;
+mod history;
 mod log_viewer;
 mod overlays;
 mod plugin_form;
@@ -413,6 +414,9 @@ pub struct ChatView {
     /// Composer text at which the user closed the menu with Esc.
     slash_dismissed: Option<SharedString>,
     slash_scroll: ScrollHandle,
+    /// Prompt history (↑/↓ in the composer): steps back from the newest
+    /// prompt, and the draft to return to.
+    history: Option<(usize, SharedString)>,
     compacting: bool,
     tree: Option<TreeView>,
     /// The full output of one tool call (the row's log button).
@@ -493,7 +497,11 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(COMPOSER_PLACEHOLDER, cx).with_attachments());
+        let composer = cx.new(|cx| {
+            TextInput::new(COMPOSER_PLACEHOLDER, cx)
+                .with_attachments()
+                .with_edge_passthrough()
+        });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
@@ -563,6 +571,7 @@ impl ChatView {
             slash_highlight: 0,
             slash_dismissed: None,
             slash_scroll: ScrollHandle::new(),
+            history: None,
             compacting: false,
             tree: None,
             log_viewer: None,
@@ -3636,6 +3645,8 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::slash_down))
             .on_action(cx.listener(Self::slash_complete))
             .on_action(cx.listener(Self::slash_dismiss))
+            .on_action(cx.listener(Self::history_up))
+            .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))

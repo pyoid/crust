@@ -321,6 +321,8 @@ pub struct TextInput {
     /// Up and Down go to the parent even in a multi-line field (e.g. while a
     /// completion menu is open).
     vertical_passthrough: bool,
+    /// Up on the first row and Down on the last go to the parent (prompt history).
+    edge_passthrough: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -358,6 +360,7 @@ impl TextInput {
             single_line: false,
             masked: false,
             vertical_passthrough: false,
+            edge_passthrough: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -382,6 +385,11 @@ impl TextInput {
     /// are sent as paths (see `submit_text`).
     pub fn with_attachments(mut self) -> Self {
         self.attachments_enabled = true;
+        self
+    }
+
+    pub fn with_edge_passthrough(mut self) -> Self {
+        self.edge_passthrough = true;
         self
     }
 
@@ -907,6 +915,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(0, cx),
         }
     }
@@ -923,6 +932,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(self.content.len(), cx),
         }
     }
