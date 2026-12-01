@@ -350,13 +350,15 @@ impl HubView {
             .child(
                 h_flex()
                     .h(px(28.))
-                    .mt(px(14.))
+                    .mt(px(16.))
                     .pl(px(10.))
+                    .pr(px(2.))
                     .gap(px(2.))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(colors.text_muted)
                             .child("Workspaces"),
                     )
@@ -393,14 +395,16 @@ impl HubView {
 
     pub(super) fn render_sidebar_help(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = self.home.menu.is_some_and(|(menu, _)| menu == HomeMenu::Help);
-        self.nav_row("sidebar-help", IconName::Info, "Help", None, open, cx)
-            .mx(px(-4.))
+        IconButton::new("sidebar-help", IconName::Info)
+            .size(ButtonSize::Medium)
+            .toggle_state(open)
+            .tooltip(Tooltip::text("Help"))
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 let position = event.position();
                 this.home.menu = match this.home.menu {
                     Some((HomeMenu::Help, _)) => None,
-                    // Opens upward from the footer.
-                    _ => Some((HomeMenu::Help, point(position.x - px(12.), position.y - px(180.)))),
+                    // Opens upward from the footer, left-aligned with the sidebar.
+                    _ => Some((HomeMenu::Help, point(px(12.), position.y - px(180.)))),
                 };
                 cx.notify();
             }))
@@ -410,8 +414,10 @@ impl HubView {
     /// Everything that used to sit behind the title bar's ⋯: providers, the
     /// pi experience, updates, the welcome, about and quit.
     pub(super) fn render_sidebar_more(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.nav_row("sidebar-more", IconName::Ellipsis, "More", None, self.app_menu.is_some(), cx)
-            .mx(px(-4.))
+        IconButton::new("sidebar-more", IconName::Ellipsis)
+            .size(ButtonSize::Medium)
+            .toggle_state(self.app_menu.is_some())
+            .tooltip(Tooltip::text("More"))
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 let position = event.position();
                 this.app_menu = match this.app_menu {
@@ -430,7 +436,7 @@ impl HubView {
             _ => None,
         };
         self.nav_row("sidebar-settings", IconName::Settings, "Settings", None, self.settings_page.is_some(), cx)
-            .mx(px(-4.))
+            .flex_1()
             .when_some(version, |this, version| {
                 this.tooltip(Tooltip::text(format!("Settings · pi {version}")))
             })

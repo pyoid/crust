@@ -2637,7 +2637,34 @@ impl HubView {
         } else {
             None
         };
-        let folder = if crate::worktree::is_managed(&entry.path) { IconName::GitBranch } else { IconName::Folder };
+        let colors = cx.theme().colors.clone();
+        // A small tile with the project's initial, like a favicon; worktrees show a branch.
+        let tile = div()
+            .size(px(18.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(colors.text.opacity(0.08))
+            .text_size(px(11.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(colors.text_muted)
+            .map(|this| {
+                if crate::worktree::is_managed(&entry.path) {
+                    this.child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Muted))
+                } else {
+                    this.child(entry.name.chars().next().unwrap_or('?').to_uppercase().to_string())
+                }
+            });
+        let group = format!("list-item:{}", workspace_id("workspace"));
+        let chevron = div()
+            .flex_none()
+            .when(entry.expanded, |this| this.opacity(0.).group_hover(group, |style| style.opacity(1.)))
+            .child(
+                Icon::new(if entry.expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .size(IconSize::XSmall)
+                    .color(Color::Placeholder),
+            );
 
         let row_actions = h_flex()
             .gap(px(2.))
@@ -2668,8 +2695,9 @@ impl HubView {
             );
 
         let header = ListItem::new(workspace_id("workspace"))
-            .start_slot(Icon::new(folder).size(IconSize::Small).color(Color::Muted))
+            .start_slot(tile)
             .child(Label::new(entry.name.clone()).color(Color::Muted).truncate())
+            .child(chevron)
             .when_some(status, |this, status| this.end_slot(status))
             .end_hover_slot(row_actions)
             .tooltip(Tooltip::text(path.display().to_string()))
@@ -2701,7 +2729,7 @@ impl HubView {
                 rows.push(
                     ListItem::new(("show-hidden", index))
                         .start_slot(
-                            div().w(px(12.)).flex().justify_center().child(
+                            div().w(px(18.)).flex().justify_center().child(
                                 Icon::new(if show_hidden {
                                     IconName::Eye
                                 } else {
@@ -2806,11 +2834,12 @@ impl HubView {
                 .child(
                     div()
                         .h(px(28.))
-                        .mt(px(14.))
+                        .mt(px(16.))
                         .pl(px(10.))
                         .flex()
                         .items_center()
-                        .text_size(px(13.))
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(cx.theme().colors.text_muted)
                         .child("Pinned"),
                 )
@@ -3041,7 +3070,7 @@ impl HubView {
 
         let item = ListItem::new(row.id.clone())
             .toggle_state(is_active)
-            .start_slot(div().w(px(16.)).flex().justify_center().child(marker))
+            .start_slot(div().w(px(18.)).flex().justify_center().child(marker))
             .child(title)
             .on_click(on_click);
         let item = item.when_some(row.age.clone(), |item, age| {
@@ -3515,15 +3544,21 @@ impl HubView {
     }
 
     fn render_installation_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // One compact row: Settings, then Help and More as icon buttons.
         let footer = v_flex()
             .flex_none()
-            .gap(px(6.))
-            .px(px(12.))
+            .px(px(8.))
             .py(px(8.))
-            .gap(px(2.))
-            .child(self.render_sidebar_help(cx))
-            .child(self.render_sidebar_more(cx))
-            .child(self.render_sidebar_settings(cx));
+            .gap(px(4.))
+            .border_t_1()
+            .border_color(cx.theme().colors.border_variant)
+            .child(
+                h_flex()
+                    .gap(px(2.))
+                    .child(self.render_sidebar_settings(cx))
+                    .child(self.render_sidebar_help(cx))
+                    .child(self.render_sidebar_more(cx)),
+            );
         match &self.installation {
             InstallationState::Checking => footer.child(
                 h_flex()
