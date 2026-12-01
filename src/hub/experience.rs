@@ -169,6 +169,8 @@ impl HubView {
                 v_flex()
                     .id(value)
                     .flex_1()
+                    // Wraps its detail instead of spilling out of the track when narrow.
+                    .min_w(px(0.))
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(8.))
