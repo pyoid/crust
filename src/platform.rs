@@ -255,7 +255,8 @@ pub fn open_in_editor(path: &std::path::Path) {
         if on_path("zed.exe") {
             crate::platform::command("zed").arg(path).spawn().map(drop)
         } else if let Some(editor) = ["cursor.cmd", "code.cmd"].into_iter().find(|program| on_path(program)) {
-            crate::platform::command("cmd").args(["/C", editor]).arg(path).spawn().map(drop)
+            // Started directly, std escapes the argument of a `.cmd` safely; `cmd /C` would not.
+            crate::platform::command(editor).arg(path).spawn().map(drop)
         } else {
             // `start "" <path>` opens it with its associated app.
             crate::platform::command("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop)
