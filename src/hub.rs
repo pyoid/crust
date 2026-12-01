@@ -80,6 +80,7 @@ mod search;
 mod shortcuts;
 
 use home::HomeState;
+pub(crate) use home::mark;
 
 /// ⌘1…⌘9: the n-th open session tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -4990,7 +4991,21 @@ impl HubView {
         let breadcrumb = Label::new(home::shorten(&title, (title_room / 7.5) as usize))
             .weight(FontWeight::SEMIBOLD)
             .color(text_color)
+            .truncate()
             .into_any_element();
+        // The chat's branch, quietly, after its title.
+        let branch = self
+            .active_chat
+            .as_ref()
+            .filter(|_| in_chat)
+            .and_then(|_| self.diff_panel.read(cx).branch()?.name.clone())
+            .map(|name| {
+                h_flex()
+                    .flex_none()
+                    .gap(px(4.))
+                    .child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Placeholder))
+                    .child(Label::new(home::shorten(&name, 24)).size(LabelSize::Small).color(Color::Muted))
+            });
 
         let plugin_statuses: Vec<AnyElement> = self
             .plugins
@@ -5116,8 +5131,9 @@ impl HubView {
                             .min_w(px(0.))
                             .gap(px(12.))
                             .children(self.render_dock_toggle(DockSide::Left, cx))
-                            .child(div().min_w(px(0.)).flex().child(breadcrumb))
-                            .children(status),
+                            .child(div().min_w(px(0.)).flex_shrink().overflow_hidden().child(breadcrumb))
+                            .children(branch)
+                            .children(status.map(|status| status.flex_none())),
                     )
                     .child(search)
                     .child(

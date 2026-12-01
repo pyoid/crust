@@ -1307,7 +1307,7 @@ pub(super) fn shorten(text: &str, max: usize) -> String {
 }
 
 /// The Crust logo (resources/crust-logo.svg), drawn as an image.
-pub(super) fn mark(size: f32) -> impl IntoElement {
+pub(crate) fn mark(size: f32) -> impl IntoElement {
     static LOGO: std::sync::OnceLock<Arc<gpui::Image>> = std::sync::OnceLock::new();
     let image = LOGO.get_or_init(|| {
         let svg = swap_red_blue(include_str!("../../resources/crust-logo.svg"));
