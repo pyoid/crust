@@ -102,6 +102,8 @@ icons! {
     File => "file",
     Folder => "folder",
     Fork => "fork",
+    GitBranch => "git_branch",
+    GitPullRequest => "git_pull_request",
     Gauge => "gauge",
     Globe => "globe",
     FolderOpen => "folder_open",

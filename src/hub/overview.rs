@@ -72,11 +72,23 @@ impl HubView {
                         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                     let reveal = path.clone();
                     let edit = path.clone();
+                    let terminal = path.clone();
+                    let branch = self
+                        .diff_panel
+                        .read(cx)
+                        .branch()
+                        .and_then(|branch| branch.name.clone());
                     (
                         Some(Label::new(name).color(Color::Muted).into_any_element()),
                         Some(
                             v_flex()
                                 .gap(px(10.))
+                                .children(branch.map(|branch| {
+                                    h_flex()
+                                        .gap(px(6.))
+                                        .child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Muted))
+                                        .child(Label::new(branch).size(LabelSize::Small).truncate())
+                                }))
                                 .child(
                                     div()
                                         .id("overview-path")
@@ -102,6 +114,12 @@ impl HubView {
                                                 .icon(IconName::File)
                                                 .tooltip(Tooltip::text("Open the folder in your editor"))
                                                 .on_click(move |_, _, _| crate::platform::open_in_editor(&edit)),
+                                        )
+                                        .child(
+                                            Button::new("overview-terminal", "Terminal")
+                                                .icon(IconName::Terminal)
+                                                .tooltip(Tooltip::text("Open a terminal in this folder"))
+                                                .on_click(move |_, _, _| crate::platform::open_terminal(&terminal)),
                                         ),
                                 )
                                 .into_any_element(),

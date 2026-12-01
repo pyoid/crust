@@ -1,6 +1,7 @@
 //! The Changes panel: `git diff` of the active session's project against
-//! HEAD, untracked files included. Read-only; git is run directly with
-//! separate arguments, never through a shell.
+//! HEAD, untracked files included, the branch, and commit, push and pull
+//! request actions. git and gh are run directly with separate arguments,
+//! never through a shell.
 
 use std::collections::HashSet;
 use std::fs;
@@ -15,6 +16,8 @@ use gpui::{
 
 use crate::sessions;
 use crate::settings::Settings;
+use crate::text_input::TextInput;
+use gpui::Entity;
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
 
@@ -92,6 +95,44 @@ pub struct FileDiff {
 pub struct Changes {
     pub root: PathBuf,
     pub files: Vec<FileDiff>,
+    pub branch: Branch,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Branch {
+    /// `None` on a detached HEAD.
+    pub name: Option<String>,
+    pub upstream: bool,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+/// Reads the `# branch.*` header of `git status --porcelain=v2 --branch`.
+fn parse_branch(status: &str) -> Branch {
+    let mut branch = Branch::default();
+    for line in status.lines() {
+        if let Some(head) = line.strip_prefix("# branch.head ") {
+            branch.name = (head != "(detached)").then(|| head.to_string());
+        } else if line.starts_with("# branch.upstream ") {
+            branch.upstream = true;
+        } else if let Some(counts) = line.strip_prefix("# branch.ab ") {
+            for count in counts.split_whitespace() {
+                if let Some(ahead) = count.strip_prefix('+') {
+                    branch.ahead = ahead.parse().unwrap_or(0);
+                } else if let Some(behind) = count.strip_prefix('-') {
+                    branch.behind = behind.parse().unwrap_or(0);
+                }
+            }
+        }
+    }
+    branch
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GitAction {
+    Commit,
+    Push,
+    PullRequest,
 }
 
 enum State {
@@ -111,10 +152,17 @@ pub struct DiffPanel {
     expanded: HashSet<String>,
     _task: Task<()>,
     animation: AnimationTicker,
+    commit_message: Entity<TextInput>,
+    /// The git action in flight, and the last one's outcome.
+    git_running: Option<GitAction>,
+    git_result: Option<(String, Color)>,
+    _git_task: Task<()>,
 }
 
 impl DiffPanel {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let commit_message = cx.new(|cx| TextInput::single_line("Commit message", cx));
+        cx.observe(&commit_message, |_, _, cx| cx.notify()).detach();
         Self {
             workspace: None,
             state: State::NoProject,
@@ -122,7 +170,172 @@ impl DiffPanel {
             expanded: HashSet::new(),
             _task: Task::ready(()),
             animation: AnimationTicker::default(),
+            commit_message,
+            git_running: None,
+            git_result: None,
+            _git_task: Task::ready(()),
         }
+    }
+
+    /// The branch of the project, once loaded.
+    pub fn branch(&self) -> Option<&Branch> {
+        match &self.state {
+            State::Loaded(changes) => Some(&changes.branch),
+            _ => None,
+        }
+    }
+
+    fn run_git_action(&mut self, action: GitAction, cx: &mut Context<Self>) {
+        let State::Loaded(changes) = &self.state else {
+            return;
+        };
+        if self.git_running.is_some() {
+            return;
+        }
+        let root = changes.root.clone();
+        let upstream = changes.branch.upstream;
+        let message = self.commit_message.read(cx).text().trim().to_string();
+        if action == GitAction::Commit && message.is_empty() {
+            return;
+        }
+        self.git_running = Some(action);
+        self.git_result = None;
+        let work = cx.background_spawn(async move {
+            match action {
+                GitAction::Commit => git(&root, &["add", "--all"])
+                    .and_then(|_| git(&root, &["commit", "--quiet", "-m", &message]))
+                    .map(|_| "Committed.".to_string()),
+                GitAction::Push if upstream => git(&root, &["push", "--quiet"]).map(|_| "Pushed.".to_string()),
+                GitAction::Push => git(&root, &["push", "--quiet", "--set-upstream", "origin", "HEAD"])
+                    .map(|_| "Pushed and set the upstream.".to_string()),
+                // gh fills the title and body from the commits and opens the browser to finish.
+                GitAction::PullRequest => run(&root, "gh", &["pr", "create", "--fill", "--web"])
+                    .map(|_| "Opened the pull request form in your browser.".to_string()),
+            }
+            .map_err(|error| match error {
+                GitError::Spawn(_) if action == GitAction::PullRequest => {
+                    "Install the GitHub CLI (gh) and run `gh auth login` to open pull requests.".to_string()
+                }
+                error => error.message(),
+            })
+        });
+        self._git_task = cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.git_running = None;
+                this.git_result = Some(match result {
+                    Ok(done) => {
+                        if action == GitAction::Commit {
+                            this.commit_message.update(cx, |input, cx| input.clear(cx));
+                        }
+                        (done, Color::Success)
+                    }
+                    Err(error) => (error, Color::Error),
+                });
+                this.refreshing = false;
+                this.refresh(cx);
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// Branch, ahead/behind and the commit, push and pull request actions.
+    fn render_git_bar(&self, changes: &Changes, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let branch = &changes.branch;
+        let has_changes = !changes.files.is_empty();
+        let has_message = !self.commit_message.read(cx).text().trim().is_empty();
+        let running = self.git_running;
+        let can_push = branch.name.is_some() && (branch.ahead > 0 || (!branch.upstream && !has_changes));
+        let sync = match (branch.ahead, branch.behind) {
+            (0, 0) => None,
+            (ahead, 0) => Some(format!("↑{ahead}")),
+            (0, behind) => Some(format!("↓{behind}")),
+            (ahead, behind) => Some(format!("↑{ahead} ↓{behind}")),
+        };
+        v_flex()
+            .flex_none()
+            .gap(px(8.))
+            .p(px(10.))
+            .border_t_1()
+            .border_color(colors.border_variant)
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Muted))
+                    .child(
+                        div().flex_1().min_w(px(0.)).child(
+                            Label::new(branch.name.clone().unwrap_or_else(|| "Detached HEAD".to_string()))
+                                .size(LabelSize::Small)
+                                .weight(FontWeight::MEDIUM)
+                                .truncate(),
+                        ),
+                    )
+                    .children(sync.map(|sync| {
+                        Label::new(sync).size(LabelSize::XSmall).color(Color::Muted)
+                    }))
+                    .when(can_push, |this| {
+                        this.child(
+                            Button::new("git-push", "Push")
+                                .icon(IconName::ArrowUp)
+                                .loading(running == Some(GitAction::Push))
+                                .tooltip(Tooltip::text(if branch.upstream {
+                                    "Push your commits"
+                                } else {
+                                    "Publish this branch to origin"
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Push, cx))),
+                        )
+                    })
+                    .when(branch.upstream && !has_changes && branch.ahead == 0, |this| {
+                        this.child(
+                            IconButton::new("git-pr", IconName::GitPullRequest)
+                                .size(ButtonSize::Compact)
+                                .icon_size(IconSize::XSmall)
+                                .loading(running == Some(GitAction::PullRequest))
+                                .tooltip(Tooltip::text("Create a pull request"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.run_git_action(GitAction::PullRequest, cx)
+                                })),
+                        )
+                    }),
+            )
+            .when(has_changes, |this| {
+                this.child(
+                    h_flex()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(28.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .bg(colors.element_background)
+                                .text_size(px(12.5))
+                                .key_context("CommitMessage")
+                                .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                                    this.run_git_action(GitAction::Commit, cx)
+                                }))
+                                .child(self.commit_message.clone()),
+                        )
+                        .child(
+                            Button::new("git-commit", "Commit")
+                                .style(ButtonStyle::Tinted(TintColor::Accent))
+                                .disabled(!has_message)
+                                .loading(running == Some(GitAction::Commit))
+                                .tooltip(Tooltip::text("Stage every change and commit"))
+                                .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Commit, cx))),
+                        ),
+                )
+            })
+            .children(self.git_result.clone().map(|(text, color)| {
+                Label::new(text).size(LabelSize::XSmall).color(color)
+            }))
+            .into_any_element()
     }
 
     /// Follows the active session's project. Returns true when it changed.
@@ -454,6 +667,10 @@ impl Render for DiffPanel {
                     .into_any_element()
             }
         };
+        let git_bar = match &self.state {
+            State::Loaded(changes) => Some(self.render_git_bar(changes, cx)),
+            _ => None,
+        };
         let toolbar = self.workspace.is_some().then(|| {
             h_flex()
                 .flex_none()
@@ -483,7 +700,7 @@ impl Render for DiffPanel {
                         .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                 )
         });
-        v_flex().size_full().children(toolbar).child(content)
+        v_flex().size_full().children(toolbar).child(content).children(git_bar)
     }
 }
 
@@ -522,7 +739,10 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
         files.push(untracked_file(&root, path));
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(Some(Changes { root, files }))
+    let branch = git(&root, &["status", "--porcelain=v2", "--branch", "--untracked-files=no"])
+        .map(|status| parse_branch(&status))
+        .unwrap_or_default();
+    Ok(Some(Changes { root, files, branch }))
 }
 
 enum GitError {
@@ -539,13 +759,16 @@ impl GitError {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, GitError> {
-    let output = crate::platform::command("git")
-        .arg("-C")
-        .arg(directory)
+    run(directory, "git", arguments)
+}
+
+fn run(directory: &Path, program: &str, arguments: &[&str]) -> Result<String, GitError> {
+    let output = crate::platform::command(program)
+        .current_dir(directory)
         .args(arguments)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| GitError::Spawn(format!("could not run git: {error}")))?;
+        .map_err(|error| GitError::Spawn(format!("could not run {program}: {error}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(GitError::Failed(if stderr.is_empty() {
@@ -729,6 +952,17 @@ fn push_line(side: &mut String, text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_branch_and_ahead_behind() {
+        let status = "# branch.oid abc\n# branch.head feat/x\n# branch.upstream origin/feat/x\n# branch.ab +2 -1\n";
+        assert_eq!(
+            parse_branch(status),
+            Branch { name: Some("feat/x".into()), upstream: true, ahead: 2, behind: 1 }
+        );
+        let detached = parse_branch("# branch.oid abc\n# branch.head (detached)\n");
+        assert_eq!(detached, Branch::default());
+    }
 
     #[test]
     fn highlights_each_side_of_a_rust_diff() {
