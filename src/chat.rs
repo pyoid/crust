@@ -96,11 +96,13 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// the foreground thread long enough to delay input.
 const MAX_RECORDS_PER_UPDATE: usize = 256;
 const LIST_OVERDRAW: f32 = 600.;
-const CONTENT_MAX_WIDTH: f32 = 820.;
+const CONTENT_MAX_WIDTH: f32 = 760.;
 /// Horizontal row padding; the fork button sits in the left one.
 const ROW_GUTTER: f32 = 28.;
 const ROW_GROUP: &str = "chat-row";
 const TOOL_OUTPUT_PREVIEW_LINES: usize = 12;
+/// Lines of an edit's diff shown in its work line; the log has the rest.
+const TOOL_DIFF_LINES: usize = 60;
 const TOOL_OUTPUT_PREVIEW_CHARS: usize = 2_000;
 
 pub fn bind_keys(cx: &mut App) {
@@ -204,9 +206,11 @@ pub struct DetailsExpanded {
 
 impl Global for DetailsExpanded {}
 
+/// Whether details start open: the global toggle, or the "everything" verbosity.
 fn details_expanded(cx: &App) -> bool {
     cx.try_global::<DetailsExpanded>()
         .is_some_and(|details| details.expanded)
+        || crate::settings::Settings::get(cx).verbosity == "everything"
 }
 
 #[derive(Clone, PartialEq)]
@@ -352,6 +356,10 @@ enum Row {
         /// overriding the global default. Kept in the row so they survive
         /// scrolling the virtualized list.
         thought_overrides: BTreeMap<usize, bool>,
+        /// How long pi thought, measured live (history does not record it):
+        /// the running block's start, and the total of finished blocks.
+        thinking_since: Option<Instant>,
+        thought_ms: Option<u64>,
     },
     Tool {
         name: String,
@@ -1311,6 +1319,8 @@ impl ChatView {
                     streaming: true,
                     error: None,
                     thought_overrides: BTreeMap::new(),
+                    thinking_since: None,
+                    thought_ms: None,
                 });
                 self.active_assistant = Some(self.rows.len() - 1);
             }
@@ -2474,17 +2484,30 @@ impl ChatView {
         let Some(index) = self.active_assistant else {
             return;
         };
-        let Some(Row::Assistant { text, thinking, .. }) = self.rows.get_mut(index) else {
+        let Some(Row::Assistant { text, thinking, thinking_since, thought_ms, .. }) = self.rows.get_mut(index) else {
             return;
         };
         let delta = event["delta"].as_str().unwrap_or_default();
         match event["type"].as_str() {
-            Some("text_delta") => text.push_str(delta),
-            Some("thinking_start") => thinking.push(String::new()),
-            Some("thinking_delta") => match thinking.last_mut() {
-                Some(block) => block.push_str(delta),
-                None => thinking.push(delta.to_string()),
-            },
+            Some("text_delta") => {
+                stop_thinking_clock(thinking_since, thought_ms);
+                text.push_str(delta)
+            }
+            Some("thinking_start") => {
+                thinking_since.get_or_insert_with(Instant::now);
+                thinking.push(String::new())
+            }
+            Some("thinking_delta") => {
+                thinking_since.get_or_insert_with(Instant::now);
+                match thinking.last_mut() {
+                    Some(block) => block.push_str(delta),
+                    None => thinking.push(delta.to_string()),
+                }
+            }
+            Some("thinking_end" | "toolcall_start") => {
+                stop_thinking_clock(thinking_since, thought_ms);
+                return;
+            }
             _ => return,
         }
         changed.push(index);
@@ -2501,11 +2524,14 @@ impl ChatView {
             thinking,
             streaming,
             error,
+            thinking_since,
+            thought_ms,
             ..
         }) = self.rows.get_mut(index)
         else {
             return;
         };
+        stop_thinking_clock(thinking_since, thought_ms);
         let (final_text, final_thinking) = assistant_blocks(message);
         if !final_text.is_empty() || message["content"].is_array() {
             *text = final_text;
@@ -2520,8 +2546,9 @@ impl ChatView {
 
     fn finish_streaming(&mut self, changed: &mut Vec<usize>) {
         if let Some(index) = self.active_assistant.take()
-            && let Some(Row::Assistant { streaming, .. }) = self.rows.get_mut(index)
+            && let Some(Row::Assistant { streaming, thinking_since, thought_ms, .. }) = self.rows.get_mut(index)
         {
+            stop_thinking_clock(thinking_since, thought_ms);
             *streaming = false;
             changed.push(index);
         }
@@ -2739,7 +2766,7 @@ impl ChatView {
         // conversation, with tools and thinking out of the way.
         let verbosity = crate::settings::Settings::get(cx).verbosity.clone();
         let essentials = verbosity == "essentials";
-        let default_open = details_expanded(cx) || verbosity == "everything";
+        let default_open = details_expanded(cx);
         // The task list is pinned above the composer; its calls would only repeat it.
         let pinned_tool = matches!(row, Row::Tool { name, status, .. } if name == "todo_write" && *status != ToolStatus::Failed);
         let card_tool = matches!(row, Row::Tool { name, .. } if name == "propose_plan" || name == "subagent");
@@ -2773,15 +2800,17 @@ impl ChatView {
                             ),
                     )
                 })
-                // Codex-style: a soft rounded bubble on the right, sized to its text.
+                // A raised bubble on the right, sized to its text.
                 .items_end()
                 .child(
                     div()
                         .max_w(gpui::relative(0.8))
-                        .px(px(16.))
-                        .py(px(10.))
-                        .rounded(px(20.))
-                        .bg(colors.element_hover)
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(colors.border_variant)
+                        .bg(colors.elevated_surface_background)
                         .child(
                             SelectableText::new(
                                 key("user"),
@@ -2801,6 +2830,7 @@ impl ChatView {
                 streaming,
                 error,
                 thought_overrides,
+                thought_ms,
                 ..
             } => {
                 let thoughts = split_thoughts(thinking);
@@ -2818,6 +2848,7 @@ impl ChatView {
                             thought_overrides,
                             default_open,
                             thinking_live,
+                            *thought_ms,
                             cx,
                         ))
                     })
@@ -2834,10 +2865,12 @@ impl ChatView {
                         this.child(
                             h_flex()
                                 .items_start()
-                                .gap(px(6.))
-                                .px(px(10.))
-                                .py(px(6.))
-                                .rounded(px(4.))
+                                .gap(px(8.))
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(colors.error.opacity(0.3))
                                 .bg(colors.error_background)
                                 .child(
                                     div().pt(px(2.)).child(
@@ -2864,15 +2897,17 @@ impl ChatView {
                 view,
                 log,
                 links,
-                ..
+                details,
             } => {
                 let session_links = self.render_session_links(index, links, cx);
                 let plugin_view = view
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));
                 let plugin_prompt = self.render_plugin_prompt(index, window, cx);
-                let has_details = !output.is_empty() || !images.is_empty();
+                let diff = details["diff"].as_str().filter(|diff| !diff.is_empty());
+                let has_details = !output.is_empty() || !images.is_empty() || diff.is_some();
                 let running = *status == ToolStatus::Running;
+                let failed = *status == ToolStatus::Failed;
                 // Output streams in open, unless the user closed this row.
                 let open = expanded.unwrap_or(default_open || (running && !output.is_empty()))
                     && has_details;
@@ -2883,97 +2918,145 @@ impl ChatView {
                 };
                 let log_button =
                     (!log.text.is_empty() || log.file.is_some()).then(|| {
-                        IconButton::new(("tool-log", index), IconName::Terminal)
-                            .size(ButtonSize::Compact)
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(if running { "Live log" } else { "Full log" }))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_log(index, window, cx)
-                            }))
+                        // Revealed with the line's hover, so a long log stays calm.
+                        div()
+                            .opacity(0.)
+                            .group_hover("work-line", |style| style.opacity(1.))
+                            .child(
+                                IconButton::new(("tool-log", index), IconName::Terminal)
+                                    .size(ButtonSize::Compact)
+                                    .icon_size(IconSize::XSmall)
+                                    .tooltip(Tooltip::text(if running { "Live log" } else { "Full log" }))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_log(index, window, cx)
+                                    })),
+                            )
+                            .into_any_element()
                     });
-                let status_icon = match status {
+                let status_glyph = match status {
                     ToolStatus::Running => Spinner::new()
                         .size(IconSize::XSmall)
                         .color(Color::Accent)
                         .into_any_element(),
                     ToolStatus::Done => Icon::new(IconName::Check)
                         .size(IconSize::XSmall)
-                        .color(Color::Success)
+                        .color(Color::Placeholder)
                         .into_any_element(),
                     ToolStatus::Failed => Icon::new(IconName::Close)
                         .size(IconSize::XSmall)
                         .color(Color::Error)
                         .into_any_element(),
                 };
-                v_flex()
-                    // Codex-style: one quiet muted line; output opens in a soft card.
-                    .gap(px(4.))
+                let label = h_flex()
+                    .gap(px(6.))
+                    .min_w(px(0.))
                     .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .h(px(28.))
-                            .rounded(px(6.))
-                            .px(px(4.))
-                            .hover(|style| style.bg(colors.ghost_element_hover))
-                            .child(status_icon)
-                            .child(
-                                Icon::new(tool_icon(name))
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new(name.clone())
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted)
-                                    .weight(FontWeight::MEDIUM),
-                            )
-                            .child(
-                                div().flex_1().min_w(px(0.)).child(
-                                    Label::new(attachments::display_text(detail))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .monospace()
-                                        .truncate(),
-                                ),
-                            )
-                            .when_some(timing, |this, timing| {
-                                this.child(
-                                    Label::new(timing)
+                        div().flex_none().child(
+                            Label::new(tool_verb(name).to_string())
+                                .size(LabelSize::Small)
+                                .color(if failed { Color::Error } else { Color::Muted }),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().min_w(px(0.)).child(
+                            Label::new(attachments::display_text(detail))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .monospace()
+                                .truncate(),
+                        ),
+                    );
+                let mut trailing: Vec<AnyElement> = Vec::new();
+                trailing.extend(log_button);
+                trailing.extend(timing.map(|timing| {
+                    Label::new(timing)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder)
+                        .into_any_element()
+                }));
+                trailing.push(status_glyph);
+                let diff_lines = diff.filter(|_| open).map(|diff| {
+                    let lines: Vec<&str> = diff.lines().collect();
+                    let hidden = lines.len().saturating_sub(TOOL_DIFF_LINES);
+                    v_flex()
+                        .w_full()
+                        .children(lines.into_iter().take(TOOL_DIFF_LINES).map(|line| {
+                            let tint = match line.as_bytes().first() {
+                                Some(b'+') => Some(colors.success),
+                                Some(b'-') => Some(colors.error),
+                                _ => None,
+                            };
+                            div()
+                                .px(px(12.))
+                                .when_some(tint, |this, tint| this.bg(tint.opacity(0.12)))
+                                .child(
+                                    Label::new(line.to_string())
+                                        .size(LabelSize::XSmall)
+                                        .color(if tint.is_some() { Color::Default } else { Color::Muted })
+                                        .monospace(),
+                                )
+                        }))
+                        .when(hidden > 0, |this| {
+                            this.child(
+                                div().px(px(12.)).pt(px(4.)).child(
+                                    Label::new(format!("… {hidden} more lines"))
                                         .size(LabelSize::XSmall)
                                         .color(Color::Placeholder),
-                                )
-                            })
-                            .children(log_button)
-                            .when(has_details, |this| {
-                                this.child(disclosure_button(
-                                    ("tool-disclosure", index),
-                                    open,
-                                    "output",
-                                    cx.listener(move |this, _, _, cx| this.toggle_tool(index, cx)),
-                                ))
-                            }),
-                    )
+                                ),
+                            )
+                        })
+                });
+                v_flex()
+                    // T3-style work log: one quiet line; details open in a soft card.
+                    .child(work_line(
+                        ("tool", index),
+                        Icon::new(tool_icon(name))
+                            .size(IconSize::XSmall)
+                            .color(if failed { Color::Error } else { Color::Muted })
+                            .into_any_element(),
+                        label.into_any_element(),
+                        trailing,
+                        has_details.then_some(open),
+                        &colors,
+                        cx.listener(move |this, _, _, cx| this.toggle_tool(index, cx)),
+                    ))
                     .when(open, |this| {
                         this.child(
-                            div()
-                                .ml(px(24.))
-                                .px(px(12.))
+                            v_flex()
+                                .ml(px(WORK_INDENT))
+                                .mt(px(2.))
+                                .mb(px(6.))
                                 .py(px(8.))
                                 .rounded(px(8.))
-                                .bg(colors.elevated_surface_background)
-                                .child(
-                                    SelectableText::new(
-                                        key("output"),
-                                        SharedString::from(output.clone()),
-                                        &self.selection,
+                                .border_1()
+                                .overflow_hidden()
+                                .when(failed, |this| {
+                                    this.border_color(colors.error.opacity(0.3))
+                                        .bg(colors.error.opacity(0.06))
+                                })
+                                .when(!failed, |this| {
+                                    this.border_color(colors.border_variant)
+                                        .bg(colors.code_block_background)
+                                })
+                                .when_some(diff_lines, |this, lines| this.child(lines))
+                                .when(diff.is_none() && !output.is_empty(), |this| {
+                                    this.child(
+                                        div().px(px(12.)).child(
+                                            SelectableText::new(
+                                                key("output"),
+                                                SharedString::from(output.clone()),
+                                                &self.selection,
+                                            )
+                                            .size(LabelSize::XSmall)
+                                            .color(if failed { Color::Error } else { Color::Muted })
+                                            .monospace(),
+                                        ),
                                     )
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted)
-                                    .monospace(),
-                                )
+                                })
                                 .when(!images.is_empty(), |this| {
                                     this.child(
-                                        div().pt(px(6.)).child(thumbnails(index, images, &colors)),
+                                        div().px(px(12.)).pt(px(6.)).child(thumbnails(index, images, &colors)),
                                     )
                                 }),
                         )
@@ -3140,6 +3223,17 @@ impl ChatView {
         } else {
             "Fork after this turn"
         };
+        // Rhythm from the row above only (rows are append-only, so it never
+        // changes): turns breathe, work lines stack tight.
+        let work = |row: &Row| matches!(row, Row::Tool { name, .. } if name != "propose_plan" && name != "subagent");
+        let top = match (index.checked_sub(1).and_then(|previous| self.rows.get(previous)), row) {
+            (None, _) => 20.,
+            (Some(_), Row::User { .. }) => 28.,
+            (Some(previous), row) if work(previous) && (work(row) || matches!(row, Row::Assistant { text, .. } if text.is_empty())) => 0.,
+            (Some(Row::Assistant { text, .. }), row) if text.is_empty() && work(row) => 0.,
+            (Some(Row::User { .. }), _) => 16.,
+            _ => 10.,
+        };
         div()
             .id(("row", index))
             .group(ROW_GROUP)
@@ -3147,7 +3241,8 @@ impl ChatView {
             .flex()
             .justify_center()
             .px(px(ROW_GUTTER))
-            .py(px(6.))
+            .pt(px(top))
+            .pb(px(2.))
             .child(
                 div()
                     .relative()
@@ -3217,8 +3312,9 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// One line per thought with a disclosure button on the right; an open
-    /// thought shows its full text once (the preview is not repeated).
+    /// One quiet "Thought for 12s" line in the work log; opened, every
+    /// thought shows its title and full text.
+    #[allow(clippy::too_many_arguments)]
     fn render_thoughts(
         &self,
         row: usize,
@@ -3226,70 +3322,83 @@ impl ChatView {
         overrides: &BTreeMap<usize, bool>,
         default_open: bool,
         thinking_live: bool,
+        thought_ms: Option<u64>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let last = thoughts.len() - 1;
-        let items = thoughts.iter().enumerate().map(|(position, thought)| {
-            let expandable = thought.is_expandable();
-            let open = expandable && overrides.get(&position).copied().unwrap_or(default_open);
-            let live = thinking_live && position == last;
-
-            let content = if open {
-                v_flex()
-                    .gap(px(2.))
-                    .when_some(thought.title.clone(), |this, title| {
-                        this.child(
-                            Label::new(title)
+        let open = overrides.get(&0).copied().unwrap_or(default_open);
+        let preview = thoughts.last().map(Thought::preview).unwrap_or_default();
+        let headline = match thought_ms {
+            _ if thinking_live => "Thinking".to_string(),
+            Some(ms) if ms >= 1000 => format!("Thought for {} s", ms / 1000),
+            Some(_) => "Thought for a moment".to_string(),
+            None => "Thought".to_string(),
+        };
+        let label = h_flex()
+            .gap(px(8.))
+            .min_w(px(0.))
+            .child(
+                div().flex_none().child(if thinking_live {
+                    LoadingLabel::new(headline).size(LabelSize::Small).into_any_element()
+                } else {
+                    Label::new(headline).size(LabelSize::Small).color(Color::Muted).into_any_element()
+                }),
+            )
+            .when(!open, |this| {
+                this.child(
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(preview)
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder)
+                            .truncate(),
+                    ),
+                )
+            });
+        let body = open.then(|| {
+            v_flex()
+                .ml(px(WORK_INDENT))
+                .mt(px(2.))
+                .mb(px(4.))
+                .pl(px(12.))
+                .gap(px(8.))
+                .border_l_1()
+                .border_color(colors.border_variant)
+                .children(thoughts.iter().enumerate().map(|(position, thought)| {
+                    v_flex()
+                        .gap(px(2.))
+                        .when_some(thought.title.clone(), |this, title| {
+                            this.child(
+                                Label::new(title)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .weight(FontWeight::MEDIUM),
+                            )
+                        })
+                        .when(!thought.body.is_empty(), |this| {
+                            this.child(
+                                SelectableText::new(
+                                    format!("{row}:thought:{position}"),
+                                    SharedString::from(thought.body.clone()),
+                                    &self.selection,
+                                )
                                 .size(LabelSize::Small)
                                 .color(Color::Muted)
-                                .weight(FontWeight::MEDIUM),
-                        )
-                    })
-                    .child(
-                        SelectableText::new(
-                            format!("{row}:thought:{position}"),
-                            SharedString::from(thought.body.clone()),
-                            &self.selection,
-                        )
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder)
-                        .italic(),
-                    )
-                    .into_any_element()
-            } else if live {
-                LoadingLabel::new(thought.preview())
-                    .size(LabelSize::Small)
-                    .into_any_element()
-            } else {
-                Label::new(thought.preview())
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .italic()
-                    .truncate()
-                    .into_any_element()
-            };
-
-            h_flex()
-                .items_start()
-                .gap(px(4.))
-                .child(div().flex_1().min_w(px(0.)).py(px(2.)).child(content))
-                .when(expandable, |this| {
-                    this.child(disclosure_button(
-                        ("thought-disclosure", position),
-                        open,
-                        "thought",
-                        cx.listener(move |this, _, _, cx| this.toggle_thought(row, position, cx)),
-                    ))
-                })
+                                .italic(),
+                            )
+                        })
+                }))
         });
-
         v_flex()
-            .gap(px(2.))
-            .pl(px(10.))
-            .border_l_1()
-            .border_color(colors.border_variant)
-            .children(items)
+            .child(work_line(
+                ("thoughts", row),
+                Icon::new(IconName::Lightbulb).size(IconSize::XSmall).color(Color::Muted).into_any_element(),
+                label.into_any_element(),
+                Vec::new(),
+                Some(open),
+                &colors,
+                cx.listener(move |this, _, _, cx| this.toggle_thought(row, 0, cx)),
+            ))
+            .children(body)
             .into_any_element()
     }
 
@@ -3614,17 +3723,25 @@ impl ChatView {
         let actions = h_flex()
             .gap(px(4.))
             .children(plugin_buttons)
-            .when(self.running, |this| {
+            // While pi works and there is nothing to queue, send turns into stop.
+            .when(self.running && !has_text, |this| {
                 this.child(
-                    IconButton::new("stop-run", IconName::Stop)
-                        .style(ButtonStyle::Tinted(TintColor::Error))
-                        .size(ButtonSize::Medium)
-                        .icon_size(IconSize::XSmall)
+                    div()
+                        .id("stop-run")
+                        .size(px(32.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(colors.text)
+                        .hover(|style| style.bg(colors.text.opacity(0.85)))
                         .tooltip(Tooltip::with_keys("Stop", "Esc"))
-                        .on_click(cx.listener(|this, _, _, cx| this.request_abort(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.request_abort(cx)))
+                        .child(div().size(px(10.)).rounded(px(2.)).bg(colors.editor_background)),
                 )
             })
-            .child({
+            .when(!(self.running && !has_text), |this| this.child({
                 // Round send, as on the home composer: accent when there is something to send.
                 let can_send = has_text && ready;
                 let (background, icon) = if can_send {
@@ -3642,9 +3759,11 @@ impl ChatView {
                     .bg(background)
                     .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
                     .when(can_send, |this| {
-                        this.cursor_pointer().on_click(
-                            cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
-                        )
+                        this.cursor_pointer()
+                            .hover(|style| style.bg(colors.text_accent.opacity(0.88)))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
+                            )
                     })
                     .child(if self.pending_prompt && !self.running {
                         Spinner::new().size(IconSize::Small).into_any_element()
@@ -3655,7 +3774,7 @@ impl ChatView {
                             .text_color(icon)
                             .into_any_element()
                     })
-            });
+            }));
 
         div()
             .flex_none()
@@ -3700,7 +3819,7 @@ impl ChatView {
                             // A raised input on the content layer; focus takes the focus colour.
                             // Focus brightens the edge a little; no accent ring.
                             .border_color(if focused {
-                                colors.border
+                                colors.text.opacity(0.16)
                             } else {
                                 colors.border_variant
                             })
@@ -3772,6 +3891,7 @@ impl Render for ChatView {
                 Connection::Ready(_) => v_flex()
                     .items_center()
                     .gap(px(4.))
+                    .child(div().mb(px(12.)).child(crate::hub::mark(40.)))
                     .child(
                         div()
                             .text_size(px(20.))
@@ -3779,9 +3899,15 @@ impl Render for ChatView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Start a task"),
                     )
+                    .child(Label::new("Describe what you want below.").color(Color::Muted))
                     .child(
-                        Label::new("Describe what you want below. Enter sends it, Shift+Enter adds a line.")
-                            .color(Color::Muted),
+                        h_flex()
+                            .mt(px(16.))
+                            .gap(px(16.))
+                            .child(h_flex().gap(px(6.)).child(KeyHint::new("Enter")).child(Label::new("send").size(LabelSize::Small).color(Color::Muted)))
+                            .child(h_flex().gap(px(6.)).child(KeyHint::new("Shift+Enter")).child(Label::new("new line").size(LabelSize::Small).color(Color::Muted)))
+                            .child(h_flex().gap(px(6.)).child(KeyHint::new("/")).child(Label::new("commands").size(LabelSize::Small).color(Color::Muted)))
+                            .child(h_flex().gap(px(6.)).child(KeyHint::new("@")).child(Label::new("files").size(LabelSize::Small).color(Color::Muted))),
                     ),
                 Connection::Failed(_) | Connection::Exited(_) => v_flex(),
             };
@@ -4022,6 +4148,8 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         streaming: false,
                         error,
                         thought_overrides: BTreeMap::new(),
+                        thinking_since: None,
+                        thought_ms: None,
                     });
                 }
                 for block in message["content"].as_array().into_iter().flatten() {
@@ -4152,8 +4280,11 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
 
 fn tool_icon(name: &str) -> IconName {
     match name {
-        "bash" | "bash (manual)" => IconName::Terminal,
-        "read" | "write" | "edit" | "ls" | "find" | "grep" => IconName::File,
+        "bash" | "bash (manual)" | "powershell" => IconName::Terminal,
+        "read" => IconName::File,
+        "write" | "edit" => IconName::Pencil,
+        "find" | "grep" => IconName::Search,
+        "ls" => IconName::Folder,
         _ => IconName::Tool,
     }
 }
@@ -4205,19 +4336,12 @@ impl Thought {
             .clone()
             .unwrap_or_else(|| sessions::one_line(&self.body, 200))
     }
+}
 
-    /// Worth a disclosure button: there is more text than the one-line preview.
-    fn is_expandable(&self) -> bool {
-        if self.title.is_some() {
-            !self.body.is_empty()
-        } else {
-            self.body
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count()
-                > 1
-                || self.body.chars().count() > 90
-        }
+/// Adds a finished thinking block's time to the total.
+fn stop_thinking_clock(since: &mut Option<Instant>, total: &mut Option<u64>) {
+    if let Some(start) = since.take() {
+        *total = Some(total.unwrap_or(0) + start.elapsed().as_millis() as u64);
     }
 }
 
@@ -4257,6 +4381,54 @@ fn thumbnails(row: usize, images: &[Picture], colors: &crate::ui::ThemeColors) -
                 )
         }))
         .into_any_element()
+}
+
+/// Where a work line's label starts: details open under it, not under its icon.
+const WORK_INDENT: f32 = 30.;
+
+/// One line of the work log (a tool call, thinking): icon, muted label,
+/// trailing bits and a chevron. The whole line opens or closes the details.
+fn work_line(
+    id: impl Into<ElementId>,
+    icon: AnyElement,
+    label: AnyElement,
+    trailing: Vec<AnyElement>,
+    open: Option<bool>,
+    colors: &crate::ui::ThemeColors,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .group("work-line")
+        .h(px(28.))
+        .px(px(6.))
+        .gap(px(8.))
+        .rounded(px(6.))
+        .hover(|style| style.bg(colors.ghost_element_hover))
+        .when(open.is_some(), |this| this.cursor_pointer().on_click(on_click))
+        .child(div().w(px(16.)).flex_none().flex().justify_center().child(icon))
+        .child(div().flex_1().min_w(px(0.)).child(label))
+        .children(trailing)
+        .when_some(open, |this, open| {
+            this.child(
+                Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .size(IconSize::XSmall)
+                    .color(Color::Placeholder),
+            )
+        })
+}
+
+/// A tool's verb for its work line: "Read", "Ran"; unknown tools keep their name.
+fn tool_verb(name: &str) -> &str {
+    match name {
+        "bash" | "bash (manual)" | "powershell" => "Ran",
+        "read" => "Read",
+        "edit" => "Edited",
+        "write" => "Wrote",
+        "grep" | "find" => "Searched",
+        "ls" => "Listed",
+        other => other,
+    }
 }
 
 /// A small chevron button that opens or closes a detail section.
@@ -4538,9 +4710,6 @@ mod tests {
             thoughts[2].body,
             "Plain thought without a heading.\nSecond line."
         );
-        assert!(thoughts[2].is_expandable());
-        let short = split_thoughts(&["Short thought.".to_string()]);
-        assert!(!short[0].is_expandable());
         assert!(split_thoughts(&["  ".to_string()]).is_empty());
     }
 

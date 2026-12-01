@@ -140,6 +140,7 @@ icons! {
     Zap => "zap",
     Map => "map",
     Layers => "layers",
+    Lightbulb => "lightbulb",
     Command => "command",
     LogoTelegram => "logo_telegram",
     LogoDiscord => "logo_discord",
