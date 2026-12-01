@@ -220,11 +220,9 @@ impl RenderOnce for KeyHint {
         let colors = &cx.theme().colors;
         div()
             .flex_none()
-            .px(px(4.))
-            .rounded(px(3.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.element_background)
+            .px(px(5.))
+            .rounded(px(4.))
+            .bg(colors.text.opacity(0.06))
             .child(
                 Label::new(self.keys)
                     .size(LabelSize::XSmall)
@@ -283,10 +281,8 @@ impl Render for Tooltip {
                 .gap(px(8.))
                 .px(px(8.))
                 .py(px(4.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(colors.border_variant)
-                .bg(colors.elevated_surface_background)
+                .rounded(px(8.))
+                .bg(crate::ui::overlay_background(colors))
                 .shadow_md()
                 .child(Label::new(self.title.clone()).size(LabelSize::Small))
                 .when_some(self.keys.clone(), |this, keys| {

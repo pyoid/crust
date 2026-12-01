@@ -560,7 +560,7 @@ impl ChatView {
                             .gap(px(8.))
                             .px(px(8.))
                             .py(px(5.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .cursor_pointer()
                             .when(active, |this| this.bg(colors.element_selected))
                             .hover(|style| style.bg(colors.element_hover))

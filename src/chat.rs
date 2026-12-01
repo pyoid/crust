@@ -886,7 +886,7 @@ impl ChatView {
                         .gap(px(5.))
                         .h(px(22.))
                         .px(px(7.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(colors.border_variant)
                         .when(openable, |this| {
@@ -2717,7 +2717,7 @@ impl ChatView {
                 .mt(px(12.))
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(colors.error.opacity(0.4))
                 .bg(colors.error_background)
@@ -4397,7 +4397,7 @@ fn thumbnails(row: usize, images: &[Picture], colors: &crate::ui::ThemeColors) -
             };
             div()
                 .id(ElementId::Name(format!("thumb-{row}-{position}").into()))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(colors.border_variant)
                 .overflow_hidden()

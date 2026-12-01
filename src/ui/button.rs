@@ -54,7 +54,7 @@ struct StyleColors {
 }
 
 impl ButtonStyle {
-    /// Standard: raised fill with a strong 1px border. Subtle: transparent.
+    /// Standard: raised fill with a hairline border. Subtle: transparent.
     /// Tinted accent: the screen's one primary, accent fill. Error: danger fill.
     /// Hover and press add the text colour at 8% and 12%.
     fn colors(self, cx: &App) -> StyleColors {
@@ -66,7 +66,8 @@ impl ButtonStyle {
                 background: colors.elevated_surface_background,
                 hover: over(colors.elevated_surface_background, 0.08),
                 active: over(colors.elevated_surface_background, 0.12),
-                border: Some(colors.border),
+                // A hairline: enough to find the button on light surfaces, quiet on dark.
+                border: Some(colors.border_variant),
             },
             ButtonStyle::Subtle => StyleColors {
                 background: transparent,
@@ -158,7 +159,7 @@ impl ButtonLike {
             .justify_center()
             .gap(px(6.))
             .h(height)
-            .rounded(px(4.))
+            .rounded(px(6.))
             .bg(background)
             .when(self.square, |this| this.w(height))
             .when(!self.square, |this| this.px(px(12.)))

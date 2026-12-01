@@ -657,7 +657,7 @@ impl HubView {
                 .h(px(32.))
                 .px(px(12.))
                 .gap(px(8.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .when(selected, |this| this.bg(colors.ghost_element_selected))
                 .hover(|style| style.bg(colors.ghost_element_hover))
@@ -755,7 +755,7 @@ impl HubView {
                         .px(px(12.))
                         .mb(px(4.))
                         .gap(px(8.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(colors.element_background)
                         .key_context("HomeModelSearch")
                         .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
@@ -1287,7 +1287,7 @@ fn checkbox(checked: bool, colors: &crate::ui::ThemeColors) -> impl IntoElement 
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(6.))
         .map(|this| {
             if checked {
                 this.bg(colors.text_accent)
@@ -1398,7 +1398,7 @@ pub(super) fn theme_tile(
     let picture = div()
         .w(px(182.))
         .h(px(104.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(colors.border_variant)
         .child(gpui::img(image).size_full());

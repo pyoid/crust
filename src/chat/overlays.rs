@@ -297,7 +297,7 @@ impl ChatView {
             .id(("tree-line", index))
             .h(px(TREE_LINE_HEIGHT))
             .px(px(6.))
-            .rounded(px(4.))
+            .rounded(px(6.))
             .cursor_pointer()
             .when(selected, |this| this.bg(colors.element_active))
             .hover(|style| style.bg(colors.element_hover))
@@ -344,7 +344,7 @@ impl ChatView {
                         .flex_none()
                         .ml(px(6.))
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(colors.element_background)
                         .child(
                             Label::new(label)
@@ -359,7 +359,7 @@ impl ChatView {
                         .flex_none()
                         .ml(px(6.))
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(colors.info_background)
                         .child(
                             Label::new("current")

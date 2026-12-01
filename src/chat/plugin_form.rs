@@ -388,7 +388,7 @@ impl ChatView {
                     .gap(px(8.))
                     .px(px(7.))
                     .py(px(4.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .cursor_pointer()
                     // A ring as well as a fill: on some themes the fill alone
                     // is the color of the card.
@@ -424,7 +424,7 @@ impl ChatView {
             let field = div()
                 .flex_1()
                 .min_w(px(0.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(if text_focused {
                     colors.border_focused
