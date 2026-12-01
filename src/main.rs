@@ -3,6 +3,7 @@
 mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
+mod branch_picker;
 mod chat;
 mod checkpoint;
 mod diff;

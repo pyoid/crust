@@ -73,22 +73,14 @@ impl HubView {
                     let reveal = path.clone();
                     let edit = path.clone();
                     let terminal = path.clone();
-                    let branch = self
-                        .diff_panel
-                        .read(cx)
-                        .branch()
-                        .and_then(|branch| branch.name.clone());
+                    let diff = self.diff_panel.read(cx);
+                    let branch = diff.branch().is_some().then(|| diff.branch_picker());
                     (
                         Some(Label::new(name).color(Color::Muted).into_any_element()),
                         Some(
                             v_flex()
                                 .gap(px(10.))
-                                .children(branch.map(|branch| {
-                                    h_flex()
-                                        .gap(px(6.))
-                                        .child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Muted))
-                                        .child(Label::new(branch).size(LabelSize::Small).truncate())
-                                }))
+                                .children(branch.map(|picker| h_flex().min_w(px(0.)).child(picker)))
                                 .child(
                                     div()
                                         .id("overview-path")

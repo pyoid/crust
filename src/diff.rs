@@ -14,6 +14,7 @@ use gpui::{
     div, px,
 };
 
+use crate::branch_picker::{BranchPicker, BranchSwitched};
 use crate::sessions;
 use crate::settings::Settings;
 use crate::text_input::TextInput;
@@ -161,13 +162,17 @@ pub struct DiffPanel {
     last_turn: Option<String>,
     /// Show only what changed since `last_turn`.
     since_last_turn: bool,
+    branch_picker: Entity<BranchPicker>,
 }
 
 impl DiffPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let commit_message = cx.new(|cx| TextInput::single_line("Commit message", cx));
         cx.observe(&commit_message, |_, _, cx| cx.notify()).detach();
+        let branch_picker = cx.new(BranchPicker::new);
+        cx.subscribe(&branch_picker, |this, _, _: &BranchSwitched, cx| this.reload(cx)).detach();
         Self {
+            branch_picker,
             workspace: None,
             state: State::NoProject,
             refreshing: false,
@@ -217,6 +222,11 @@ impl DiffPanel {
             State::Loaded(changes) => Some(&changes.branch),
             _ => None,
         }
+    }
+
+    /// The clickable branch name, for the Overview too.
+    pub fn branch_picker(&self) -> Entity<BranchPicker> {
+        self.branch_picker.clone()
     }
 
     fn run_git_action(&mut self, action: GitAction, cx: &mut Context<Self>) {
@@ -297,15 +307,7 @@ impl DiffPanel {
             .child(
                 h_flex()
                     .gap(px(6.))
-                    .child(Icon::new(IconName::GitBranch).size(IconSize::XSmall).color(Color::Muted))
-                    .child(
-                        div().flex_1().min_w(px(0.)).child(
-                            Label::new(branch.name.clone().unwrap_or_else(|| "Detached HEAD".to_string()))
-                                .size(LabelSize::Small)
-                                .weight(FontWeight::MEDIUM)
-                                .truncate(),
-                        ),
-                    )
+                    .child(h_flex().flex_1().min_w(px(0.)).child(self.branch_picker.clone()))
                     .children(sync.map(|sync| {
                         Label::new(sync).size(LabelSize::XSmall).color(Color::Muted)
                     }))
@@ -416,6 +418,11 @@ impl DiffPanel {
                         State::Failed(error)
                     }
                 };
+                let (root, branch) = match &this.state {
+                    State::Loaded(changes) => (Some(changes.root.clone()), changes.branch.name.clone()),
+                    _ => (None, None),
+                };
+                this.branch_picker.update(cx, |picker, cx| picker.set(root, branch, cx));
                 cx.notify();
             })
             .ok();
@@ -825,20 +832,20 @@ fn load_changes(workspace: &Path, since: Option<&str>) -> Result<Option<Changes>
     Ok(Some(Changes { root, files, branch }))
 }
 
-enum GitError {
+pub(crate) enum GitError {
     Spawn(String),
     Failed(String),
 }
 
 impl GitError {
-    fn message(self) -> String {
+    pub(crate) fn message(self) -> String {
         match self {
             GitError::Spawn(message) | GitError::Failed(message) => message,
         }
     }
 }
 
-fn git(directory: &Path, arguments: &[&str]) -> Result<String, GitError> {
+pub(crate) fn git(directory: &Path, arguments: &[&str]) -> Result<String, GitError> {
     run(directory, "git", arguments)
 }
 
