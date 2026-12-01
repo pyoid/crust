@@ -453,9 +453,9 @@ impl HubView {
             None => "No folder, just chat".into(),
         };
         // No choice made here: pi's own default, which is the last model used.
-        let model_label: SharedString = match self.effective_home_model(cx) {
-            Some((_, _, name)) => name.into(),
-            None => "Choose a model".into(),
+        let (model_label, model_logo): (SharedString, IconName) = match self.effective_home_model(cx) {
+            Some((provider, _, name)) => (name.into(), crate::providers::provider_logo(&provider).unwrap_or(IconName::Bot)),
+            None => ("Choose model".into(), IconName::Bot),
         };
         let has_text = !self.home.input.read(cx).text().trim().is_empty() && !self.home.creating_worktree;
         let in_repository = self.home.workspace.as_deref().is_some_and(crate::worktree::in_repository);
@@ -483,23 +483,18 @@ impl HubView {
 
         let chip = |id: &'static str, icon: IconName, label: SharedString, menu: HomeMenu, cx: &mut Context<Self>| {
             let open = self.home.menu.is_some_and(|(open, _)| open == menu);
+            // The chat composer's quiet chip: muted icon and label, a fill on hover.
             h_flex()
                 .id(id)
                 .h(px(32.))
-                .px(px(12.))
-                .gap(px(8.))
+                .px(px(10.))
+                .gap(px(6.))
                 .rounded_full()
                 .cursor_pointer()
-                .bg(colors.element_background)
                 .when(open, |this| this.bg(colors.element_active))
                 .hover(|style| style.bg(colors.element_hover))
-                .child(Icon::new(icon).size(IconSize::Small))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
+                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                .child(div().text_size(px(13.)).text_color(colors.text_muted).child(label))
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(IconSize::XSmall)
@@ -543,7 +538,7 @@ impl HubView {
             .border_1()
             .border_color(colors.border_variant)
             .bg(colors.elevated_surface_background)
-            .shadow_md()
+            .shadow_sm()
             .key_context("HomeComposer")
             .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| this.send_home(cx)))
             .child(
@@ -558,9 +553,9 @@ impl HubView {
             )
             .child(
                 h_flex()
-                    .px(px(14.))
-                    .pb(px(14.))
-                    .gap(px(6.))
+                    .px(px(12.))
+                    .pb(px(10.))
+                    .gap(px(8.))
                     .child(chip(
                         "home-workspace",
                         IconName::Folder,
@@ -578,9 +573,9 @@ impl HubView {
                     })
                     .child(div().flex_1())
                     .when(reasons, |row| {
-                        row.child(chip("home-thinking", IconName::Compact, thinking_label, HomeMenu::Thinking, cx))
+                        row.child(chip("home-thinking", IconName::Lightbulb, thinking_label, HomeMenu::Thinking, cx))
                     })
-                    .child(chip("home-model", IconName::Sparkle, model_label, HomeMenu::Model, cx))
+                    .child(chip("home-model", model_logo, model_label, HomeMenu::Model, cx))
                     .child(
                         div()
                             .id("home-send")
@@ -604,10 +599,10 @@ impl HubView {
         let stack = v_flex()
             .w_full()
             .max_w(px(720.))
-            .gap(px(20.))
             .child(headline)
-            .child(card)
-            .children(self.render_connect_hint(cx));
+            .child(div().mt(px(32.)).child(card))
+            .children(self.render_connect_hint(cx).map(|hint| div().mt(px(12.)).child(hint)))
+            .children(self.render_recent(cx).map(|recent| div().mt(px(32.)).child(recent)));
 
         v_flex()
             .flex_1()
@@ -618,6 +613,65 @@ impl HubView {
             .bg(colors.editor_background)
             .child(stack)
             .into_any_element()
+    }
+
+    /// The last few chats across projects, a click from picking up where you left off.
+    fn render_recent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme().colors.clone();
+        let mut recent: Vec<_> = self
+            .workspaces
+            .iter()
+            .flat_map(|entry| entry.sessions.iter().map(move |summary| (entry, summary)))
+            .filter(|(_, summary)| !self.hidden_sessions.contains(&summary.path))
+            .collect();
+        if recent.is_empty() {
+            return None;
+        }
+        recent.sort_by(|a, b| b.1.modified.cmp(&a.1.modified));
+        let rows = recent.into_iter().take(4).enumerate().map(|(index, (entry, summary))| {
+            let open = entry
+                .chats
+                .iter()
+                .find(|chat| chat.view.read(cx).session_file() == Some(summary.path.as_path()))
+                .map(|chat| chat.view.clone());
+            let workspace = entry.path.clone();
+            let file = summary.path.clone();
+            h_flex()
+                .id(("home-recent", index))
+                .h(px(36.))
+                .px(px(12.))
+                .gap(px(10.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.ghost_element_hover))
+                .on_click(cx.listener(move |this, _, _, cx| match &open {
+                    Some(view) => this.activate(view.clone(), cx),
+                    None => this.open_session(&workspace, file.clone(), cx),
+                }))
+                .child(Icon::new(IconName::MessageSquare).size(IconSize::XSmall).color(Color::Muted))
+                .child(div().flex_1().min_w(px(0.)).child(Label::new(summary.title.clone()).truncate()))
+                .child(Label::new(entry.name.clone()).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    div().w(px(44.)).flex().justify_end().child(
+                        Label::new(sessions::relative_age(summary.modified)).size(LabelSize::Small).color(Color::Placeholder),
+                    ),
+                )
+        });
+        Some(
+            v_flex()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .px(px(12.))
+                        .pb(px(6.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text_muted)
+                        .child("Pick up where you left off"),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// A blocked action says why: with no provider connected, a line under the
@@ -672,9 +726,9 @@ impl HubView {
             .overflow_y_scroll()
             .track_scroll(&self.home.menu_scroll)
             .children(crate::ui::scrollbar(&self.home.menu_scroll, cx))
-            .p(px(4.))
+            .p(px(6.))
             .gap(px(2.))
-            .rounded(px(8.))
+            .rounded(px(12.))
             .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()
