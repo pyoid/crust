@@ -359,7 +359,7 @@ fn run_with_input(command: &mut Command, input: Option<String>, timeout: Duratio
                 };
             }
             Ok(None) if started.elapsed() > timeout => {
-                if let Err(error) = child.kill() {
+                if let Err(error) = crate::platform::kill_tree(&mut child) {
                     return Err(format!("timed out and could not be stopped: {error}"));
                 }
                 return Err(format!("no answer within {} s", timeout.as_secs()));

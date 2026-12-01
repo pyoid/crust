@@ -517,6 +517,23 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     command
 }
 
+/// Stops a child and everything it started. On Windows `pi` is a `.cmd` shim,
+/// and killing only cmd.exe would leave node (and its tools) running.
+pub fn kill_tree(child: &mut std::process::Child) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let killed = command("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if killed.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+    }
+    child.kill()
+}
+
 /// Starts the system's dictation in the focused text field. On Windows that
 /// is voice typing (Win+H), which types into any focused text input.
 #[cfg(windows)]
@@ -541,4 +558,24 @@ pub fn start_dictation() -> bool {
 #[cfg(not(windows))]
 pub fn start_dictation() -> bool {
     false
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::io::Read as _;
+
+    #[test]
+    fn kill_tree_stops_grandchildren() {
+        // ping holds the stdout pipe open: reading ends only once it is gone too.
+        let mut child = super::command("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        super::kill_tree(&mut child).unwrap();
+        let _ = child.stdout.take().unwrap().read_to_end(&mut Vec::new());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
 }

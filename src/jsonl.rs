@@ -118,7 +118,7 @@ impl Drop for JsonlProcess {
                 }
             }
             if let Ok(mut child) = child.lock()
-                && let Err(error) = child.kill()
+                && let Err(error) = crate::platform::kill_tree(&mut child)
             {
                 eprintln!("crust: failed to stop a child process: {error}");
             }
