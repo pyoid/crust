@@ -31,13 +31,19 @@ pub(super) fn typed_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
 
 /// Subsequence match, case-insensitive. Higher is better: runs of letters,
 /// matches at word starts and in the file name count extra.
+/// `query` is already lowercase.
 fn score(path: &str, query: &str) -> Option<i32> {
+    // Most paths miss: reject them without allocating (runs per keystroke over every file).
+    let mut lowered = path.chars().map(|character| character.to_lowercase().next().unwrap_or(character));
+    if !query.chars().all(|wanted| lowered.any(|character| character == wanted)) {
+        return None;
+    }
     let path_lower = path.to_lowercase();
     let name_start = path_lower.rfind('/').map_or(0, |slash| slash + 1);
     let mut characters = path_lower.char_indices().peekable();
     let mut total = 0;
     let mut previous: Option<usize> = None;
-    for wanted in query.to_lowercase().chars() {
+    for wanted in query.chars() {
         let (index, _) = characters.find(|(_, character)| *character == wanted)?;
         total += 1;
         if previous.is_some_and(|previous| path_lower[previous..index].chars().count() == 1) {
@@ -52,7 +58,7 @@ fn score(path: &str, query: &str) -> Option<i32> {
         }
         previous = Some(index);
     }
-    if path_lower[name_start..].contains(&query.to_lowercase()) {
+    if path_lower[name_start..].contains(query) {
         total += 20;
     }
     Some(total)
@@ -63,10 +69,11 @@ pub(super) fn matching(files: &[String], query: &str) -> Vec<usize> {
     if query.is_empty() {
         return (0..files.len().min(MAX_RESULTS)).collect();
     }
+    let query = query.to_lowercase();
     let mut ranked: Vec<(i32, usize)> = files
         .iter()
         .enumerate()
-        .filter_map(|(index, path)| Some((score(path, query)?, index)))
+        .filter_map(|(index, path)| Some((score(path, &query)?, index)))
         .collect();
     ranked.sort_by(|a, b| {
         b.0.cmp(&a.0)
