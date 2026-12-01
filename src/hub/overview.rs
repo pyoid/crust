@@ -41,15 +41,12 @@ impl HubView {
         };
         let sections = Settings::get(cx).panel_sections.clone();
 
-        let bar = |fraction: f32, width: Option<f32>| {
+        let bar = |fraction: f32| {
             let fraction = fraction.clamp(0., 1.);
             let fill = if fraction >= 0.9 { colors.warning } else { colors.text_accent };
             div()
                 .h(px(6.))
-                .map(|this| match width {
-                    Some(width) => this.w(px(width)),
-                    None => this.w_full(),
-                })
+                .w_full()
                 .rounded_full()
                 .bg(colors.text.opacity(0.1))
                 .child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(fill))
@@ -108,17 +105,11 @@ impl HubView {
                         };
                         let compact_chat = chat.clone();
                         (
-                            Some(
-                                h_flex()
-                                    .gap(px(8.))
-                                    .child(Label::new(format!("{:.0}%", fraction * 100.)).size(LabelSize::Small).color(Color::Muted))
-                                    .child(bar(fraction, Some(40.)))
-                                    .into_any_element(),
-                            ),
+                            Some(Label::new(format!("{:.0}%", fraction * 100.)).size(LabelSize::Small).color(Color::Muted).into_any_element()),
                             Some(
                                 v_flex()
                                     .gap(px(8.))
-                                    .child(bar(fraction, None))
+                                    .child(bar(fraction))
                                     .child(
                                         h_flex()
                                             .justify_between()
@@ -160,7 +151,7 @@ impl HubView {
                                                     .child(div().flex_1().child(Label::new(limit.name)))
                                                     .child(Label::new(format!("{:.0}%", limit.percent)).color(Color::Muted)),
                                             )
-                                            .child(bar(limit.percent / 100., None))
+                                            .child(bar(limit.percent / 100.))
                                             .children(limit.resets.map(|resets| {
                                                 Label::new(resets).size(LabelSize::Small).color(Color::Muted)
                                             }))
