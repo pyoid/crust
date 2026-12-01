@@ -108,7 +108,9 @@ Accepting an RPC command does not mean the work is done. In the pi version we st
 
 We never automatically repeat a command that may change files after a lost connection; we first find out the state of the run. Two writers of one session must never be started silently.
 
-pi 1.4 does not prevent two processes from opening the same session. So inside the app a session is opened at most once, and a session with a live pi-gui lease file (`<session>.jsonl.lease`) is not opened. A terminal pi leaves no lease files, so that conflict cannot be detected yet.
+pi 1.4 does not prevent two processes from opening the same session. So inside the app a session is opened at most once, and a session with a live pi-gui lease file (`<session>.jsonl.lease`) is not opened. A terminal pi leaves no lease files, so that conflict cannot be detected yet. The one exception is `/btw`: a second pi opens the session only to `clone` it at once and works in the copy. Checked with pi 1.7, the original file stays byte for byte the same (a session without a thinking-level entry gets one appended on open, as on any resume).
+
+Checkpoints are commits under `refs/crust/checkpoints/<session>/`, written through a temporary index, so the user's index, branch and stashes are never touched. A restore saves the current files first (for undo), never touches ignored files, and is refused while pi is working.
 
 The session list is built by reading pi's session directory (read-only, matched by the `cwd` field in each file header): pi has no RPC command that lists sessions. A session is opened with `pi --mode rpc --session <file>`, and its history comes from the `get_messages` command.
 

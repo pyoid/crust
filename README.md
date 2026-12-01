@@ -97,7 +97,44 @@ The ring by the send button opens your context window, your plan's usage limits 
 
 <img src="docs/screenshots/palette.png" alt="The Ctrl+K palette searching themes and settings" width="900">
 
-One box for sessions, workspaces, actions, settings, permission modes and themes, with full-text search across every message as the fallback.
+One box for sessions, workspaces, actions, settings, permission modes and themes, with full-text search across every message as the fallback. Ctrl+/ lists every shortcut.
+
+### Git, without leaving the chat
+
+| | |
+|---|---|
+| **Changes panel** | Everything changed in the project, or just **Last turn**: what pi did since your last message |
+| **Review** | Hover a diff line and press **+** to comment on it. Comments gather as chips above the composer and go out with your next message, quoting the file, line and code |
+| **Branches** | Click the branch name to switch to another or create one |
+| **Commit** | Write the message yourself or let pi write it from the diff. One button commits, **commit & push**, or **commit, push & open a PR** (with the GitHub CLI); pull when you're behind |
+| **Worktrees** | Start a new chat in its own `git worktree` on a fresh `crust/…` branch, so its changes stay apart from your checkout |
+| **Checkpoints** | The files are snapshotted before every prompt. **Restore files to here** on any message puts them back (and can fork the chat there), and can be undone. Ignored files are never touched |
+
+### A composer with powers
+
+| | |
+|---|---|
+| **Queue and steer** | Messages sent while pi works wait in a queue you can edit or remove from; Ctrl+Enter, or ⚡ on a queued one, hands it to the running turn instead |
+| **@ files** | Type `@` to mention any project file, fuzzy matched |
+| **History** | ↑ and ↓ bring back earlier prompts |
+| **Stash** | Ctrl+S puts the draft aside; bring it back from the composer later |
+| **Find** | Ctrl+F finds and highlights text in the chat |
+| **Build \| Plan** | Switch between doing and planning right in the composer, next to the experience and permission chips |
+| **/btw** | Ask a side question in a copy of the session; the main chat is left alone |
+
+### Terminal, editors and scripts
+
+| | |
+|---|---|
+| **Terminal** | Ctrl+J opens a real terminal (PowerShell 7 when installed) below the chat, with tabs. Ctrl+Shift+A adds the selection to your message |
+| **Open in** | Open the project in Zed, Cursor, VS Code, Windsurf, IntelliJ, Explorer or the terminal. Crust remembers your pick, and Ctrl+E opens it again |
+| **Run** | Scripts from `package.json` (with your package manager), Cargo and Makefiles, plus your own in `.crust/actions.json`, run in a new terminal tab |
+
+### A sidebar that keeps you posted
+
+- **Status at a glance.** A spinner while pi works, amber when it waits on you, gold when a chat finished while you were elsewhere.
+- **Pins and archive.** Pin chats to the top, archive the ones you're done with.
+- **Notifications.** When Crust is in the background, Windows tells you when pi is done or needs you.
 
 ### And
 
