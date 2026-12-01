@@ -72,7 +72,6 @@ impl HubView {
                         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                     let reveal = path.clone();
                     let edit = path.clone();
-                    let terminal = path.clone();
                     let diff = self.diff_panel.read(cx);
                     let branch = diff.branch().is_some().then(|| diff.branch_picker());
                     (
@@ -110,8 +109,8 @@ impl HubView {
                                         .child(
                                             Button::new("overview-terminal", "Terminal")
                                                 .icon(IconName::Terminal)
-                                                .tooltip(Tooltip::text("Open a terminal in this folder"))
-                                                .on_click(move |_, _, _| crate::platform::open_terminal(&terminal)),
+                                                .tooltip(Tooltip::with_optional_keys("Open the terminal in this folder", Some("⌘J".into())))
+                                                .on_click(cx.listener(|this, _, window, cx| this.open_terminal_drawer(window, cx))),
                                         ),
                                 )
                                 .into_any_element(),

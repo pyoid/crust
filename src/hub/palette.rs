@@ -44,6 +44,9 @@ enum Target {
     Verbosity(&'static str),
     SetExperience(&'static str),
     Permission(&'static str),
+    ToggleTerminal,
+    NewTerminal,
+    ExternalTerminal,
 }
 
 #[derive(Clone)]
@@ -114,6 +117,9 @@ impl HubView {
             items.push(action(IconName::ListTree, "Session tree", "Branches of this session", Some("⌘⇧T"), Target::SessionTree));
             items.push(action(IconName::Eye, "Expand or collapse step details", "Thinking and tool output", Some("⌘⇧E"), Target::ToggleDetails));
             items.push(action(IconName::Compact, "Compact context", "Summarize older messages to free up room", Some("⌘⇧C"), Target::Compact));
+            items.push(action(IconName::Terminal, "Toggle terminal", "Show or hide the terminal below the chat", Some("⌘J"), Target::ToggleTerminal));
+            items.push(action(IconName::Terminal, "New terminal", "Another shell in this project", Some("⌃⇧`"), Target::NewTerminal));
+            items.push(action(IconName::Terminal, "Open external terminal", "This project in your own terminal app", None, Target::ExternalTerminal));
         }
         // Settings choices show once you type, so the empty list stays short.
         let settings_choices = !query.is_empty();
@@ -235,6 +241,13 @@ impl HubView {
             Target::Compact => {
                 if let Some(chat) = self.active_chat.clone() {
                     chat.update(cx, |chat, cx| chat.compact(&crate::chat::Compact, window, cx));
+                }
+            }
+            Target::ToggleTerminal => self.toggle_terminal(&super::ToggleTerminal, window, cx),
+            Target::NewTerminal => self.new_terminal(&super::NewTerminal, window, cx),
+            Target::ExternalTerminal => {
+                if let Some(chat) = &self.active_chat {
+                    crate::platform::open_terminal(chat.read(cx).workspace());
                 }
             }
             Target::Verbosity(value) => settings::set(cx, "verbosity", json!(value)),

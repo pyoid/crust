@@ -27,6 +27,7 @@ mod sessions;
 mod settings;
 #[cfg(not(target_os = "macos"))]
 mod single_instance;
+mod terminal;
 mod text_input;
 mod ui;
 mod updater;
@@ -117,6 +118,8 @@ fn main() {
         file_tree::bind_keys(cx);
         hub::bind_keys(cx);
         cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);
+        // Last: its Ctrl+letter masks must outrank context-free bindings like Ctrl+Q.
+        terminal::bind_keys(cx);
         #[cfg(target_os = "macos")]
         cx.bind_keys([
             KeyBinding::new("cmd-h", Hide, None),

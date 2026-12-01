@@ -58,10 +58,14 @@ actions!(
         CloseSessionSearch,
         ToggleSearchCase,
         ToggleSearchWord,
-        ToggleSearchRegex
+        ToggleSearchRegex,
+        ToggleTerminal,
+        NewTerminal,
+        AddTerminalSelection
     ]
 );
 
+mod drawer;
 mod experience;
 mod home;
 mod overview;
@@ -134,6 +138,14 @@ pub fn bind_keys(cx: &mut App) {
         ),
         // Ctrl+K: the quick switcher convention (Slack, GitHub, Chrome), for anything.
         KeyBinding::new(&crate::keys::binding("cmd-k"), OpenPalette, Some(KEY_CONTEXT)),
+        KeyBinding::new(&crate::keys::binding("cmd-j"), ToggleTerminal, Some(KEY_CONTEXT)),
+        // Ctrl+Shift+`: GPUI reports the shifted key, like Zed's binding.
+        KeyBinding::new("ctrl-~", NewTerminal, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-a"),
+            AddTerminalSelection,
+            Some("Terminal"),
+        ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("alt-cmd-c"),
@@ -393,6 +405,11 @@ pub struct HubView {
     panel_menu: Option<PanelMenu>,
     /// A dock edge is being dragged.
     resizing_dock: Option<DockSide>,
+    /// Terminals by project, alive while the app runs.
+    terminals: std::collections::HashMap<PathBuf, drawer::TerminalTabs>,
+    terminal_open: bool,
+    terminal_height: f32,
+    resizing_terminal: bool,
     /// The chat the panels last followed; they catch up in the next render.
     panels_follow: Option<gpui::EntityId>,
     /// Tab order set by dragging; open sessions missing here go last.
@@ -503,6 +520,10 @@ impl HubView {
             }),
         ];
         let docks = state_path.as_deref().map(load_docks).unwrap_or_default();
+        let terminal_height = state_path
+            .as_deref()
+            .and_then(load_terminal_height)
+            .unwrap_or(drawer::DEFAULT_HEIGHT);
         let diff_panel = cx.new(DiffPanel::new);
         let files_panel = cx.new(FilesPanel::new);
         cx.subscribe(
@@ -576,6 +597,10 @@ impl HubView {
             files_panel,
             panel_menu: None,
             resizing_dock: None,
+            terminals: Default::default(),
+            terminal_open: false,
+            terminal_height,
+            resizing_terminal: false,
             panels_follow: None,
             tab_order: Vec::new(),
 
@@ -1789,6 +1814,7 @@ impl HubView {
             "version": 1,
             "expandDetails": cx.global::<DetailsExpanded>().expanded,
             "docks": self.docks.to_json(),
+            "terminalHeight": self.terminal_height,
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
             "workspaces": self.workspaces.iter().map(|entry| json!({
                 "path": entry.path,
@@ -5094,6 +5120,8 @@ impl Render for HubView {
             self.providers
                 .update(cx, |providers, cx| providers.ensure_started(&installation, cx));
         }
+        let chat_shown = self.settings_page.is_none() && !self.providers_open && search_page.is_none();
+        let terminal_drawer = if chat_shown { self.render_terminal_drawer(window, cx) } else { None };
         let main = if let Some(page) = &self.settings_page {
             self.render_settings_page(page, cx)
         } else if self.providers_open {
@@ -5139,7 +5167,21 @@ impl Render for HubView {
             .on_action(cx.listener(Self::toggle_files))
             .on_action(cx.listener(Self::toggle_changes))
             .on_action(cx.listener(Self::reload_sessions))
+            .on_action(cx.listener(Self::toggle_terminal))
+            .on_action(cx.listener(Self::new_terminal))
+            .on_action(cx.listener(Self::add_terminal_selection))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.resizing_terminal {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.resizing_terminal = false;
+                        this.save(cx);
+                        return;
+                    }
+                    let height = f32::from(window.viewport_size().height - event.position.y);
+                    this.terminal_height = height.max(drawer::MIN_HEIGHT);
+                    cx.notify();
+                    return;
+                }
                 let Some(side) = this.resizing_dock else {
                     return;
                 };
@@ -5159,7 +5201,7 @@ impl Render for HubView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.resizing_dock.take().is_some() {
+                    if this.resizing_dock.take().is_some() || std::mem::take(&mut this.resizing_terminal) {
                         this.save(cx);
                     }
                 }),
@@ -5216,7 +5258,8 @@ impl Render for HubView {
                             .overflow_hidden()
                             .children(self.render_tab_bar(cx))
                             .children(notice)
-                            .child(main),
+                            .child(main)
+                            .children(terminal_drawer),
                     )
                     // The panels follow a chat; home and new sessions get the full width.
                     .when(self.active_chat.is_some(), |this| {
@@ -5350,6 +5393,11 @@ fn load_hidden_sessions(path: &Path) -> HashSet<PathBuf> {
             })
         })
         .unwrap_or_default()
+}
+
+fn load_terminal_height(path: &Path) -> Option<f32> {
+    let state: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    Some((state["terminalHeight"].as_f64()? as f32).max(drawer::MIN_HEIGHT))
 }
 
 /// Step details start collapsed unless the user expanded them last time.

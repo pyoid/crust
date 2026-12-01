@@ -690,6 +690,10 @@ impl ChatView {
         self.composer.read(cx).focus_handle(cx)
     }
 
+    pub fn composer_text(&self, cx: &App) -> SharedString {
+        self.composer.read(cx).text()
+    }
+
     /// Text a plugin sends to the composer of the active chat.
     pub fn apply_plugin_edit(&mut self, event: &PluginEvent, cx: &mut Context<Self>) {
         match event {
