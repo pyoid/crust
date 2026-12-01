@@ -98,13 +98,19 @@ impl ChatView {
         }
     }
 
+    /// Where the shown entry `index` is in the file now; another chat may have changed it.
+    fn locate(&self, entries: &[StashEntry], index: usize) -> Option<usize> {
+        let shown = self.stash.get(index)?;
+        entries.iter().position(|entry| entry == shown)
+    }
+
     /// Puts a stashed draft back; a draft in the composer takes its place in the stash.
     fn restore_stashed(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut entries = load();
-        let Some(entry) = entries.get(index).cloned() else {
+        let Some(index) = self.locate(&entries, index) else {
             return;
         };
-        entries.remove(index);
+        let entry = entries.remove(index);
         let draft = self.composer.read(cx).submit_text();
         if !draft.trim().is_empty() {
             push(&mut entries, StashEntry { text: draft, at: now_ms() });
@@ -119,7 +125,7 @@ impl ChatView {
 
     fn delete_stashed(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut entries = load();
-        if index < entries.len() {
+        if let Some(index) = self.locate(&entries, index) {
             entries.remove(index);
             self.write_stash(entries, cx);
         }
