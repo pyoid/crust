@@ -13,9 +13,11 @@ pub(super) struct FindBar {
     focus: bool,
     /// The last scan: query, row count, last row's text length, matching rows.
     /// shortcut: misses an edit to an older row that keeps the row count, add a rows revision if that happens.
-    cache: std::cell::RefCell<Option<(SharedString, usize, usize, Vec<usize>)>>,
+    cache: std::cell::RefCell<Option<FindCache>>,
     _subscription: Subscription,
 }
+
+type FindCache = (SharedString, usize, usize, Vec<usize>);
 
 fn row_text(row: &Row) -> Option<&str> {
     match row {

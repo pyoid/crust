@@ -70,7 +70,7 @@ pub fn create(workspace: &Path, prompt: &str) -> Result<PathBuf, String> {
 
 /// Whether the worktree has changes that deleting it would lose.
 pub fn is_dirty(path: &Path) -> bool {
-    git(path, &["status", "--porcelain"]).map_or(false, |status| !status.trim().is_empty())
+    git(path, &["status", "--porcelain"]).is_ok_and(|status| !status.trim().is_empty())
 }
 
 /// `git worktree remove`, run from the main checkout. Its branch is kept.

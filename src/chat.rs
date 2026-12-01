@@ -3784,7 +3784,7 @@ impl ChatView {
                         .child(div().size(px(10.)).rounded(px(2.)).bg(colors.editor_background)),
                 )
             })
-            .when(!(self.running && !has_text), |this| this.child({
+            .when(!self.running || has_text, |this| this.child({
                 // Round send, as on the home composer: accent when there is something to send.
                 let can_send = has_text && ready;
                 let (background, icon) = if can_send {

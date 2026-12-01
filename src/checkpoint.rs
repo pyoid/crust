@@ -166,9 +166,7 @@ fn parse_name_status(output: &str) -> Plan {
 
 /// A relative path inside the work tree that is not in `.git`.
 fn safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !(cfg!(windows) && path.contains(':'))
+    !(path.is_empty() || path.starts_with('/') || cfg!(windows) && path.contains(':'))
         && path
             .split(['/', '\\'])
             .all(|part| !part.is_empty() && part != ".." && !part.eq_ignore_ascii_case(".git"))

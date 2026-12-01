@@ -101,6 +101,7 @@ pub struct ProvidersView {
     providers: Vec<Provider>,
     loaded: bool,
     /// Claude Pro/Max through Claude Code: (extension installed, claude CLI, signed in, email).
+    #[allow(clippy::type_complexity)]
     claude: Option<(bool, Option<String>, Option<bool>, Option<String>)>,
     /// Claude Code's own `claude auth login`, shown as a panel.
     claude_login: Option<ClaudeLogin>,
@@ -155,7 +156,7 @@ impl ProvidersView {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 minute += 1;
-                let refresh = minute % USAGE_EVERY_MINUTES == 0;
+                let refresh = minute.is_multiple_of(USAGE_EVERY_MINUTES);
                 if this
                     .update(cx, |this, cx| {
                         if refresh {
@@ -1195,6 +1196,7 @@ impl ProvidersView {
     }
 
     /// One account: avatar, name and line under it, the action at the end.
+    #[allow(clippy::too_many_arguments)]
     fn account_row(
         &self,
         first: bool,
@@ -1961,7 +1963,7 @@ pub fn strip_context(name: &str) -> String {
 
 /// 1_000_000 -> "1M", 200_000 -> "200K".
 pub fn format_context(tokens: u64) -> String {
-    if tokens >= 1_000_000 && tokens % 1_000_000 == 0 {
+    if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
         format!("{}M", tokens / 1_000_000)
     } else if tokens >= 1_000_000 {
         format!("{:.1}M", tokens as f64 / 1_000_000.)

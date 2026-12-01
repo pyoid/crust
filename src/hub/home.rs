@@ -1426,6 +1426,7 @@ pub(super) fn primary_button(id: &'static str, label: impl Into<SharedString>, c
         .child(label)
 }
 
+#[allow(clippy::large_enum_variant)] // built once per tile, never stored
 pub(super) enum TilePreview {
     /// Light and dark, split on the diagonal.
     System,

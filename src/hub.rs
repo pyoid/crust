@@ -3885,9 +3885,7 @@ impl HubView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_providers(&OpenProviders, window, cx)
             }));
-        match self.providers.read(cx).headline() {
-            None => None,
-            Some((name, percent)) => Some({
+        self.providers.read(cx).headline().map(|(name, percent)| {
                 let color = if percent >= 90. {
                     colors.error
                 } else if percent >= 70. {
@@ -3916,8 +3914,7 @@ impl HubView {
                             .color(Color::Muted),
                     )
                     .into_any_element()
-            }),
-        }
+            })
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {

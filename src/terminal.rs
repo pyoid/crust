@@ -236,14 +236,17 @@ impl TerminalView {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         // Ctrl+C copies a selection, as in Windows Terminal; otherwise it interrupts.
-        if keystroke.key == "c" && modifiers.control && !modifiers.shift && !modifiers.alt {
-            if let Some(text) = self.selection_text() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.term.lock().selection = None;
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
+        if keystroke.key == "c"
+            && modifiers.control
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(text) = self.selection_text()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.term.lock().selection = None;
+            cx.notify();
+            cx.stop_propagation();
+            return;
         }
         let app_cursor = self.term.lock().mode().contains(TermMode::APP_CURSOR);
         if let Some(bytes) = key_bytes(keystroke, app_cursor) {

@@ -148,7 +148,7 @@ fn filter_branches<'a>(branches: &'a [String], query: &str) -> (Vec<&'a str>, Op
         .map(String::as_str)
         .collect();
     let name = query.split_whitespace().collect::<Vec<_>>().join("-");
-    let create = (!name.is_empty() && !branches.iter().any(|branch| *branch == name)).then_some(name);
+    let create = (!name.is_empty() && !branches.contains(&name)).then_some(name);
     (matches, create)
 }
 
