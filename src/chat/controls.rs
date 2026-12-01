@@ -389,61 +389,119 @@ impl ChatView {
         let done = self.tasks.iter().filter(|task| task.status == "completed").count();
         let all_done = !self.tasks.is_empty() && done == self.tasks.len();
         let open = self.tasks_open;
-        let mut card = v_flex()
-            .w_full()
-            .px(px(14.))
-            .py(px(10.))
-            .gap(px(6.))
-            .rounded(px(16.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.elevated_surface_background);
+        let mut pinned = v_flex().w_full().gap(px(6.));
+        // A slim banner: the goal pi keeps working toward.
         if !self.goal.is_empty() {
-            card = card.child(
+            pinned = pinned.child(
                 h_flex()
+                    .w_full()
+                    .h(px(32.))
+                    .pl(px(12.))
+                    .pr(px(4.))
                     .gap(px(8.))
-                    .child(Icon::new(IconName::Target).size(IconSize::Small).color(Color::Accent))
-                    .child(Label::new("Goal").size(LabelSize::Small).color(Color::Muted))
-                    .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small))),
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(colors.text_accent.opacity(0.3))
+                    .bg(colors.text_accent.opacity(0.08))
+                    .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(Color::Accent))
+                    .child(Label::new("Goal").size(LabelSize::Small).color(Color::Accent))
+                    .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small).truncate()))
+                    .child(
+                        Button::new("clear-goal", "Clear goal")
+                            .size(ButtonSize::Compact)
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_goal(cx))),
+                    ),
             );
         }
         if !self.tasks.is_empty() {
-            card = card.child(
-                h_flex()
-                    .id("tasks-header")
-                    .gap(px(8.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tasks_open = !this.tasks_open;
-                        cx.notify();
-                    }))
-                    .child(Icon::new(IconName::ListChecks).size(IconSize::Small).color(if all_done {
-                        Color::Success
-                    } else {
-                        Color::Muted
-                    }))
-                    .child(div().flex_1().child(Label::new("Tasks").size(LabelSize::Small).color(Color::Muted)))
-                    .child(Label::new(format!("{done} of {}", self.tasks.len())).size(LabelSize::Small).color(Color::Muted))
-                    .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(Color::Muted)),
-            );
+            let share = done as f32 / self.tasks.len() as f32;
+            let mut card = v_flex()
+                .w_full()
+                .px(px(14.))
+                .py(px(10.))
+                .gap(px(4.))
+                .rounded(px(16.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(colors.elevated_surface_background)
+                .child(
+                    h_flex()
+                        .id("tasks-header")
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tasks_open = !this.tasks_open;
+                            cx.notify();
+                        }))
+                        .child(Icon::new(IconName::ListChecks).size(IconSize::Small).color(if all_done {
+                            Color::Success
+                        } else {
+                            Color::Muted
+                        }))
+                        .child(Label::new("Tasks").size(LabelSize::Small).color(Color::Muted))
+                        .child(
+                            // Progress at a glance, also while the list is folded.
+                            div()
+                                .flex_1()
+                                .mx(px(4.))
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(colors.text.opacity(0.08))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(share))
+                                        .rounded_full()
+                                        .bg(if all_done { colors.success } else { colors.text_accent }),
+                                ),
+                        )
+                        .child(Label::new(format!("{done} of {}", self.tasks.len())).size(LabelSize::Small).color(Color::Muted))
+                        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(Color::Muted)),
+                );
             if open {
                 for task in &self.tasks {
-                    let (icon, color, text_color) = match task.status.as_str() {
-                        "completed" => (IconName::Check, Color::Success, Color::Muted),
-                        "in_progress" => (IconName::LoadCircle, Color::Accent, Color::Default),
-                        _ => (IconName::Dash, Color::Placeholder, Color::Muted),
+                    let current = task.status == "in_progress";
+                    let icon = match task.status.as_str() {
+                        "completed" => Icon::new(IconName::Check).size(IconSize::Small).color(Color::Success).into_any_element(),
+                        "in_progress" => Spinner::new().size(IconSize::Small).color(Color::Accent).into_any_element(),
+                        _ => Icon::new(IconName::Dash).size(IconSize::Small).color(Color::Placeholder).into_any_element(),
                     };
+                    let text = div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(LabelSize::Small.pixels())
+                        .line_height(LabelSize::Small.line_height())
+                        .text_color(if current { colors.text } else { colors.text_muted })
+                        .when(current, |this| this.font_weight(gpui::FontWeight::MEDIUM))
+                        .when(task.status == "completed", |this| this.line_through().text_color(colors.text_muted.opacity(0.7)))
+                        .child(task.content.clone());
                     card = card.child(
                         h_flex()
                             .gap(px(8.))
-                            .pl(px(2.))
-                            .child(Icon::new(icon).size(IconSize::Small).color(color))
-                            .child(Label::new(task.content.clone()).size(LabelSize::Small).color(text_color)),
+                            .px(px(6.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .when(current, |this| this.bg(colors.text_accent.opacity(0.08)))
+                            .child(icon)
+                            .child(text),
                     );
                 }
             }
+            pinned = pinned.child(card);
         }
-        Some(card.into_any_element())
+        Some(pinned.into_any_element())
+    }
+
+    /// `/goal clear` through pi, so the plugin forgets the goal too.
+    fn clear_goal(&mut self, cx: &mut Context<Self>) {
+        let mut command = json!({ "type": "prompt", "message": "/goal clear" });
+        if self.running {
+            command["streamingBehavior"] = json!("steer");
+        }
+        if self.send(command).is_ok() {
+            self.goal.clear();
+            cx.notify();
+        }
     }
 }
 
