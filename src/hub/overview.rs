@@ -238,7 +238,7 @@ impl HubView {
                                             .tooltip(Tooltip::text(path.clone()))
                                             .on_click(cx.listener(|this, _, _, cx| this.show_panel(PanelKind::Diff, cx)))
                                             .child(Icon::new(IconName::Diff).size(IconSize::Small).color(Color::Muted))
-                                            .child(div().flex_1().min_w(px(0.)).child(Label::new(super::home::shorten(&name, 28))))
+                                            .child(div().flex_1().min_w(px(0.)).child(Label::new(name).truncate()))
                                             .child(Label::new(format!("+{added}")).size(LabelSize::Small).color(Color::Success))
                                             .child(Label::new(format!("−{removed}")).size(LabelSize::Small).color(Color::Error))
                                     }))

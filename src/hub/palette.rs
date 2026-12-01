@@ -343,13 +343,12 @@ impl HubView {
                     } else {
                         Color::Muted
                     }))
-                    .child(div().flex_none().max_w(px(340.)).child(Label::new(item.label)))
+                    .child(div().flex_shrink_0().min_w(px(0.)).max_w(px(340.)).child(Label::new(item.label).truncate()))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .overflow_hidden()
-                            .child(Label::new(home::shorten(&item.detail, 48)).color(Color::Muted)),
+                            .child(Label::new(item.detail).color(Color::Muted).truncate()),
                     )
                     .children(item.keys.map(KeyHint::new))
                     .into_any_element(),

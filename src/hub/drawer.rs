@@ -157,6 +157,7 @@ impl HubView {
             h_flex()
                 .id(("terminal-tab", index))
                 .flex_none()
+                .max_w(px(200.))
                 .h(px(24.))
                 .pl(px(8.))
                 .pr(px(2.))
@@ -181,11 +182,11 @@ impl HubView {
                 } else {
                     Color::Muted
                 }))
-                .child(Label::new(label).size(LabelSize::Small).color(if is_active {
+                .child(div().min_w(px(0.)).child(Label::new(label).size(LabelSize::Small).truncate().color(if is_active {
                     Color::Default
                 } else {
                     Color::Muted
-                }))
+                })))
                 .child(
                     IconButton::new(("terminal-close", index), IconName::Close)
                         .size(ButtonSize::Compact)

@@ -2994,8 +2994,7 @@ impl HubView {
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.commit_rename(cx)))
                     .child(input)
                     .into_any_element(),
-                // Ends on an ellipsis instead of being clipped mid-letter.
-                None => Label::new(home::shorten(&row.title, 26))
+                None => Label::new(row.title.clone())
                     .color(if row.hidden {
                         Color::Placeholder
                     } else {
@@ -3679,9 +3678,7 @@ impl HubView {
                                 )
                                 .text_size(px(12.5))
                                 .text_color(colors.text)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
+                                .one_line()
                                 .child(command),
                         )
                         .child(Button::new(id, "Copy").style(ButtonStyle::Filled).on_click(

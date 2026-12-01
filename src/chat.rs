@@ -3632,7 +3632,7 @@ impl ChatView {
                     .min_w(px(56.))
                     .text_size(px(13.))
                     .text_color(if self.model.is_some() { colors.text } else { colors.text_muted })
-                    .truncate()
+                    .one_line()
                     .child(self.model.as_ref().map_or("Choose model".to_string(), |model| {
                         crate::providers::strip_context(&model.name)
                     })),

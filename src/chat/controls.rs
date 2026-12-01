@@ -657,7 +657,7 @@ impl ChatView {
                 .bg(colors.elevated_surface_background)
                 .tooltip(Tooltip::text(format!("{}\n{}", comment.location(), comment.comment)))
                 .child(Icon::new(IconName::MessageSquare).size(IconSize::XSmall).color(Color::Accent))
-                .child(div().flex_1().min_w(px(0.)).child(Label::new(text).size(LabelSize::Small).truncate()))
+                .child(div().min_w(px(0.)).child(Label::new(text).size(LabelSize::Small).truncate()))
                 .child(
                     IconButton::new(("review-comment-remove", index), IconName::Close)
                         .size(ButtonSize::Compact)
