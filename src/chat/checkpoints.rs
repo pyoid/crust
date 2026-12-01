@@ -89,8 +89,15 @@ impl ChatView {
         let Some(target) = self.saved_checkpoint(row) else {
             return;
         };
+        if self.is_running() {
+            self.add_notice(Tone::Warning, "Stop pi before restoring files; it may be writing them.".into(), cx);
+            return;
+        }
         let workspace = self.workspace.clone();
-        let plan = cx.background_spawn(async move { checkpoint::plan(&workspace, &target).map(|plan| plan.len()) });
+        let plan = cx.background_spawn({
+            let target = target.clone();
+            async move { checkpoint::plan(&workspace, &target).map(|plan| plan.len()) }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let count = plan.await;
             let answer = this.update_in(cx, |this, window, cx| {
@@ -132,16 +139,23 @@ impl ChatView {
             };
             let fork = Some(choice) == fork_answer;
             if choice == 0 || fork {
-                this.update(cx, |this, cx| this.restore_to(row, fork, cx)).ok();
+                this.update(cx, |this, cx| this.restore_to(row, &target, fork, cx)).ok();
             }
         })
         .detach();
     }
 
-    fn restore_to(&mut self, row: usize, fork: bool, cx: &mut Context<Self>) {
-        let (Some(target), Some(file)) = (self.saved_checkpoint(row), self.session_file.clone()) else {
+    fn restore_to(&mut self, row: usize, target: &str, fork: bool, cx: &mut Context<Self>) {
+        // The transcript may have reloaded while the dialog was open: never restore another message's files.
+        let (Some(target), Some(file)) = (self.saved_checkpoint(row).filter(|now| now == target), self.session_file.clone())
+        else {
+            self.add_notice(Tone::Warning, "The chat changed meanwhile; nothing was restored.".into(), cx);
             return;
         };
+        if self.is_running() {
+            self.add_notice(Tone::Warning, "Stop pi before restoring files; it may be writing them.".into(), cx);
+            return;
+        }
         self.run_restore(target, file, false, cx);
         if fork {
             self.fork_from_row(row, cx);
