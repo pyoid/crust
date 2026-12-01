@@ -1307,6 +1307,8 @@ impl ChatView {
             "agent_settled" => {
                 self.running = false;
                 self.pending_prompt = false;
+                // The task list folds into its strip once pi stops working on it.
+                self.tasks_open = false;
                 self.close_dialog(dialog::DialogState::Closed, changed, cx);
                 self.queued_dialog_answer = None;
                 self.finish_streaming(changed);
@@ -2593,8 +2595,8 @@ impl ChatView {
             }
             "setStatus" if record["statusKey"] == controls::TODOS_KEY => {
                 self.tasks = controls::parse_tasks(record["statusText"].as_str().unwrap_or_default());
-                // Open while work is under way; folds away once all is done.
-                self.tasks_open = !self.tasks.iter().all(|task| task.status == "completed");
+                // Open while pi works through it; folds away once all is done.
+                self.tasks_open = self.running && !self.tasks.iter().all(|task| task.status == "completed");
                 cx.notify();
             }
             "setStatus" if record["statusKey"] == controls::GOAL_KEY => {

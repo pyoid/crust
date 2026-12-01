@@ -435,116 +435,126 @@ impl ChatView {
         let all_done = !self.tasks.is_empty() && done == self.tasks.len();
         let open = self.tasks_open;
         let autopilot = Settings::get(cx).autopilot && Settings::get(cx).pi_experience == "agentic";
-        let mut pinned = v_flex().w_full().gap(px(6.));
-        // A slim banner: the goal pi keeps working toward.
-        if !self.goal.is_empty() {
-            pinned = pinned.child(
-                h_flex()
-                    .w_full()
-                    .h(px(36.))
-                    .pl(px(14.))
-                    .pr(px(6.))
-                    .gap(px(8.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .bg(colors.elevated_surface_background)
-                    .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(Color::Accent))
+        let has_tasks = !self.tasks.is_empty();
+        // One slim strip docked on the composer: the goal, then task progress;
+        // a click unfolds the task list under it.
+        let strip = h_flex()
+            .id("pinned-strip")
+            .w_full()
+            .h(px(32.))
+            .pl(px(12.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .when(has_tasks, |this| {
+                this.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                    this.tasks_open = !this.tasks_open;
+                    cx.notify();
+                }))
+            })
+            .when(!self.goal.is_empty(), |this| {
+                this.child(Icon::new(IconName::Target).size(IconSize::XSmall).color(Color::Accent))
                     .child(Label::new("Goal").size(LabelSize::Small).color(Color::Muted))
                     .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small).truncate()))
                     .when(autopilot, |this| {
                         this.child(
                             div()
                                 .px(px(6.))
-                                .rounded(px(4.))
+                                .rounded(px(6.))
                                 .bg(colors.text_accent.opacity(0.16))
                                 .child(Label::new("Autopilot").size(LabelSize::XSmall).color(Color::Accent)),
                         )
                     })
                     .child(
-                        Button::new("clear-goal", "Clear goal")
+                        IconButton::new("clear-goal", IconName::Close)
                             .size(ButtonSize::Compact)
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_goal(cx))),
-                    ),
-            );
-        }
-        if !self.tasks.is_empty() {
-            let share = done as f32 / self.tasks.len() as f32;
-            let mut card = v_flex()
-                .w_full()
-                .px(px(14.))
-                .py(px(10.))
-                .gap(px(4.))
-                .rounded(px(12.))
-                .border_1()
-                .border_color(colors.border_variant)
-                .bg(colors.elevated_surface_background)
-                .child(
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text("Clear goal"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.clear_goal(cx)
+                            })),
+                    )
+                    .when(has_tasks, |this| this.child(div().w(px(1.)).h(px(14.)).bg(colors.border_variant)))
+            })
+            .when(has_tasks, |this| {
+                let share = done as f32 / self.tasks.len() as f32;
+                // Without a goal, the strip leads with the step pi is on.
+                let step = self.tasks.iter().find(|task| task.status == "in_progress").map(|task| task.content.clone());
+                this.when(self.goal.is_empty(), |this| {
+                    this.child(div().flex_1().min_w(px(0.)).children(
+                        step.map(|step| Label::new(step).size(LabelSize::Small).color(Color::Muted).truncate()),
+                    ))
+                })
+                .child(Icon::new(IconName::ListChecks).size(IconSize::XSmall).color(if all_done {
+                        Color::Success
+                    } else {
+                        Color::Muted
+                    }))
+                    .child(Label::new("Tasks").size(LabelSize::Small).color(Color::Muted))
+                    .child(
+                        // Progress at a glance, also while the list is folded.
+                        div()
+                            .w(px(48.))
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(colors.text.opacity(0.08))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui::relative(share))
+                                    .rounded_full()
+                                    .bg(if all_done { colors.success } else { colors.text_accent }),
+                            ),
+                    )
+                    .child(Label::new(format!("{done}/{}", self.tasks.len())).size(LabelSize::Small).color(Color::Muted))
+                    .child(
+                        div().size(px(24.)).flex().items_center().justify_center().child(
+                            Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronUp })
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        ),
+                    )
+            });
+        let mut card = v_flex()
+            .w_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .child(strip);
+        if open && has_tasks {
+            card = card.child(div().h(px(1.)).bg(colors.border_variant));
+            let mut list = v_flex().px(px(6.)).py(px(6.)).gap(px(2.));
+            for task in &self.tasks {
+                let current = task.status == "in_progress";
+                let icon = match task.status.as_str() {
+                    "completed" => Icon::new(IconName::Check).size(IconSize::Small).color(Color::Success).into_any_element(),
+                    "in_progress" => Spinner::new().size(IconSize::Small).color(Color::Accent).into_any_element(),
+                    _ => Icon::new(IconName::Dash).size(IconSize::Small).color(Color::Placeholder).into_any_element(),
+                };
+                let text = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(LabelSize::Small.pixels())
+                    .line_height(LabelSize::Small.line_height())
+                    .text_color(if current { colors.text } else { colors.text_muted })
+                    .when(current, |this| this.font_weight(gpui::FontWeight::MEDIUM))
+                    .when(task.status == "completed", |this| this.line_through().text_color(colors.text_muted.opacity(0.7)))
+                    .child(task.content.clone());
+                list = list.child(
                     h_flex()
-                        .id("tasks-header")
                         .gap(px(8.))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tasks_open = !this.tasks_open;
-                            cx.notify();
-                        }))
-                        .child(Icon::new(IconName::ListChecks).size(IconSize::Small).color(if all_done {
-                            Color::Success
-                        } else {
-                            Color::Muted
-                        }))
-                        .child(Label::new("Tasks").size(LabelSize::Small).color(Color::Muted))
-                        .child(
-                            // Progress at a glance, also while the list is folded.
-                            div()
-                                .flex_1()
-                                .mx(px(4.))
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(colors.text.opacity(0.08))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(gpui::relative(share))
-                                        .rounded_full()
-                                        .bg(if all_done { colors.success } else { colors.text_accent }),
-                                ),
-                        )
-                        .child(Label::new(format!("{done} of {}", self.tasks.len())).size(LabelSize::Small).color(Color::Muted))
-                        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(Color::Muted)),
+                        .px(px(6.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .when(current, |this| this.bg(colors.text_accent.opacity(0.08)))
+                        .child(icon)
+                        .child(text),
                 );
-            if open {
-                for task in &self.tasks {
-                    let current = task.status == "in_progress";
-                    let icon = match task.status.as_str() {
-                        "completed" => Icon::new(IconName::Check).size(IconSize::Small).color(Color::Success).into_any_element(),
-                        "in_progress" => Spinner::new().size(IconSize::Small).color(Color::Accent).into_any_element(),
-                        _ => Icon::new(IconName::Dash).size(IconSize::Small).color(Color::Placeholder).into_any_element(),
-                    };
-                    let text = div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(LabelSize::Small.pixels())
-                        .line_height(LabelSize::Small.line_height())
-                        .text_color(if current { colors.text } else { colors.text_muted })
-                        .when(current, |this| this.font_weight(gpui::FontWeight::MEDIUM))
-                        .when(task.status == "completed", |this| this.line_through().text_color(colors.text_muted.opacity(0.7)))
-                        .child(task.content.clone());
-                    card = card.child(
-                        h_flex()
-                            .gap(px(8.))
-                            .px(px(6.))
-                            .py(px(3.))
-                            .rounded(px(6.))
-                            .when(current, |this| this.bg(colors.text_accent.opacity(0.08)))
-                            .child(icon)
-                            .child(text),
-                    );
-                }
             }
-            pinned = pinned.child(card);
+            card = card.child(list);
         }
-        Some(pinned.into_any_element())
+        Some(card.into_any_element())
     }
 
     /// Messages waiting for the run to end, above the composer.
