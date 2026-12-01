@@ -1660,6 +1660,11 @@ impl HubView {
                 self.report_session_state(&chat, cx);
                 cx.notify();
             }
+            ChatEvent::FilesChanged => {
+                if self.active_chat.as_ref() == Some(&chat) {
+                    self.refresh_visible_panels(cx);
+                }
+            }
             ChatEvent::OpenSession { workspace, file } => {
                 let (workspace, file) = (workspace.clone(), file.clone());
                 self.open_session(&workspace, file, cx);

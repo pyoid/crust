@@ -1,5 +1,6 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
+mod checkpoints;
 mod controls;
 mod dialog;
 mod find;
@@ -16,7 +17,7 @@ mod stash;
 mod tree;
 mod usage;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -266,6 +267,8 @@ pub enum ChatEvent {
     /// A session link in a tool call was clicked; `workspace` is a project
     /// in the sidebar.
     OpenSession { workspace: PathBuf, file: PathBuf },
+    /// Files in the project were restored from a checkpoint.
+    FilesChanged,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -512,6 +515,10 @@ pub struct ChatView {
     prompt_fields: Vec<plugin_prompt::PromptField>,
     /// Move focus to the newest prompt on the next render.
     focus_prompt: bool,
+    /// Checkpoint refs saved for this session (see `checkpoints`).
+    checkpoints: HashSet<String>,
+    /// The notice row of the last restore and the commit that undoes it.
+    restore_undo: Option<(usize, String)>,
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
@@ -672,6 +679,8 @@ impl ChatView {
             _frames_subscription: frames_subscription,
             prompt_fields: Vec::new(),
             focus_prompt: false,
+            checkpoints: HashSet::new(),
+            restore_undo: None,
         };
         this.start_process(cx);
         this
@@ -966,6 +975,7 @@ impl ChatView {
         self.log_viewer = None;
         self.model_picker = None;
         self.rows.clear();
+        self.restore_undo = None;
         self.tool_rows.clear();
         self.active_assistant = None;
         self.markdown_cache.clear();
@@ -1127,6 +1137,7 @@ impl ChatView {
                         .collect(),
                 });
                 self.pending_prompt = true;
+                self.take_checkpoint(self.rows.len() - 1, cx);
                 self.composer.update(cx, |composer, cx| composer.clear(cx));
                 // Sending is an explicit "show me the latest": re-enter follow mode.
                 self.list_state.reset(self.rows.len());
@@ -1464,7 +1475,12 @@ impl ChatView {
                 self.running = data["isStreaming"].as_bool().unwrap_or(false);
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
-                    self.session_file = Some(PathBuf::from(file));
+                    let file = PathBuf::from(file);
+                    if self.session_file.as_ref() != Some(&file) {
+                        self.checkpoints.clear();
+                    }
+                    self.session_file = Some(file);
+                    self.load_checkpoints(cx);
                 }
             }
             "get_messages" if self.loading_history => {
@@ -1884,6 +1900,7 @@ impl ChatView {
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         self.log_viewer = None;
         self.rows.clear();
+        self.restore_undo = None;
         self.tool_rows.clear();
         self.active_assistant = None;
         self.markdown_cache.clear();
@@ -2994,6 +3011,16 @@ impl ChatView {
                         .size(LabelSize::Small)
                         .color(color),
                     )
+                    .when(
+                        self.restore_undo.as_ref().is_some_and(|(row, _)| *row == index),
+                        |this| {
+                            this.child(
+                                Button::new(("undo-restore", index), "Undo restore")
+                                    .size(ButtonSize::Compact)
+                                    .on_click(cx.listener(|this, _, _, cx| this.undo_restore(cx))),
+                            )
+                        },
+                    )
                     .into_any_element()
             }
         };
@@ -3002,6 +3029,9 @@ impl ChatView {
             row,
             Row::Notice { .. } | Row::Summary { .. } | Row::Dialog(_)
         ) && self.can_fork();
+        let restorable = matches!(row, Row::User { .. })
+            && !self.is_running()
+            && self.saved_checkpoint(index).is_some();
         let sent_at = match row {
             Row::User { at, .. } | Row::Assistant { at, .. } => *at,
             _ => None,
@@ -3049,25 +3079,39 @@ impl ChatView {
                                 ),
                         )
                     })
-                    .when(forkable, |this| {
+                    .when(forkable || restorable, |this| {
                         // In the row's left gutter, which is part of the row's
                         // hover area, so the button stays while the pointer moves to it.
                         this.child(
-                            div()
+                            v_flex()
                                 .absolute()
                                 .top(px(0.))
                                 .left(px(-(ROW_GUTTER - 2.)))
+                                .gap(px(2.))
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
-                                .child(
-                                    IconButton::new(("fork", index), IconName::Fork)
-                                        .size(ButtonSize::Compact)
-                                        .icon_size(IconSize::XSmall)
-                                        .tooltip(Tooltip::text(fork_tooltip))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.fork_from_row(index, cx)
-                                        })),
-                                ),
+                                .when(forkable, |this| {
+                                    this.child(
+                                        IconButton::new(("fork", index), IconName::Fork)
+                                            .size(ButtonSize::Compact)
+                                            .icon_size(IconSize::XSmall)
+                                            .tooltip(Tooltip::text(fork_tooltip))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.fork_from_row(index, cx)
+                                            })),
+                                    )
+                                })
+                                .when(restorable, |this| {
+                                    this.child(
+                                        IconButton::new(("restore", index), IconName::History)
+                                            .size(ButtonSize::Compact)
+                                            .icon_size(IconSize::XSmall)
+                                            .tooltip(Tooltip::text("Restore files to here"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.confirm_restore(index, window, cx)
+                                            })),
+                                    )
+                                }),
                         )
                     }),
             )

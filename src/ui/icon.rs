@@ -106,6 +106,7 @@ icons! {
     GitBranch => "git_branch",
     GitPullRequest => "git_pull_request",
     Gauge => "gauge",
+    History => "history",
     Globe => "globe",
     FolderOpen => "folder_open",
     Info => "info",
