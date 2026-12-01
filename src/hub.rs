@@ -988,6 +988,70 @@ impl HubView {
         cx.notify();
     }
 
+    /// Removes a project from the sidebar; for a worktree Crust made, offers
+    /// to delete it too, asking again when it has uncommitted changes.
+    fn confirm_remove_workspace(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::worktree::is_managed(&path) {
+            self.remove_workspace(&path, cx);
+            return;
+        }
+        let name = self.entry_mut(&path).map(|entry| entry.name.to_string()).unwrap_or_default();
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            &format!("Remove \"{name}\"?"),
+            Some("This is a worktree Crust made for a chat. You can delete its folder too; its branch stays."),
+            &["Remove and delete worktree", "Remove from list", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await.ok();
+            if !matches!(choice, Some(0 | 1)) {
+                return;
+            }
+            let removed = this
+                .update(cx, |this, cx| {
+                    this.remove_workspace(&path, cx);
+                    this.entry_mut(&path).is_none()
+                })
+                .unwrap_or(false);
+            if !removed || choice != Some(0) {
+                return;
+            }
+            let dirty = cx.background_spawn({
+                let path = path.clone();
+                async move { crate::worktree::is_dirty(&path) }
+            });
+            let force = if dirty.await {
+                let Ok(answer) = this.update_in(cx, |_, window, cx| {
+                    window.prompt(
+                        gpui::PromptLevel::Warning,
+                        &format!("\"{name}\" has uncommitted changes"),
+                        Some("Deleting the worktree loses them."),
+                        &["Delete anyway", "Keep the folder"],
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                if answer.await.ok() != Some(0) {
+                    return;
+                }
+                true
+            } else {
+                false
+            };
+            let removal = cx.background_spawn(async move { crate::worktree::remove(&path, force) }).await;
+            if let Err(error) = removal {
+                this.update(cx, |this, cx| {
+                    this.notice = Some((format!("Could not delete the worktree: {error}"), Color::Error));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     /// Moves a project to `target`'s place in the sidebar, like Zed does for
     /// dragged worktrees.
     fn move_workspace(&mut self, workspace: &Path, target: usize, cx: &mut Context<Self>) {
@@ -2488,7 +2552,7 @@ impl HubView {
         } else {
             None
         };
-        let folder = IconName::Folder;
+        let folder = if crate::worktree::is_managed(&entry.path) { IconName::GitBranch } else { IconName::Folder };
 
         let row_actions = h_flex()
             .gap(px(2.))
@@ -2514,7 +2578,7 @@ impl HubView {
                     }))
                     .on_click(cx.listener({
                         let path = path.clone();
-                        move |this, _, _, cx| this.remove_workspace(&path, cx)
+                        move |this, _, window, cx| this.confirm_remove_workspace(path.clone(), window, cx)
                     })),
             );
 

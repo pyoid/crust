@@ -27,6 +27,7 @@ fn onboarding_marker() -> Option<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HomeMenu {
     Workspace,
+    Environment,
     Model,
     Thinking,
     Help,
@@ -92,6 +93,8 @@ pub(super) struct HomeState {
     pub(super) past_projects: Option<Vec<sessions::PastProject>>,
     pub(super) picked_projects: HashSet<PathBuf>,
     _scan_task: Task<()>,
+    /// A worktree for the next chat is being made; sending waits.
+    pub(super) creating_worktree: bool,
     pub(super) focus: bool,
 }
 
@@ -114,6 +117,7 @@ impl HomeState {
             past_projects: None,
             picked_projects: HashSet::new(),
             _scan_task: Task::ready(()),
+            creating_worktree: false,
             onboarding: onboarding_marker()
                 .is_some_and(|marker| !marker.exists())
                 .then_some(OnboardingStep::Theme),
@@ -135,7 +139,7 @@ impl HubView {
 
     pub(super) fn send_home(&mut self, cx: &mut Context<Self>) {
         let text = self.home.input.read(cx).submit_text().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.home.creating_worktree {
             return;
         }
         if !matches!(self.installation, InstallationState::Ready(_)) {
@@ -157,6 +161,40 @@ impl HubView {
                 }
             },
         };
+        if self.home_uses_worktree(cx) {
+            self.home.creating_worktree = true;
+            self.notice = Some(("Creating a worktree for this chat…".to_string(), Color::Muted));
+            let prompt = text.clone();
+            let create = cx.background_spawn(async move { crate::worktree::create(&workspace, &prompt) });
+            cx.spawn(async move |this, cx| {
+                let created = create.await;
+                this.update(cx, |this, cx| {
+                    this.home.creating_worktree = false;
+                    match created {
+                        Ok(worktree) => {
+                            this.notice = None;
+                            this.start_home_chat(worktree, text, cx);
+                        }
+                        Err(error) => this.notice = Some((format!("Could not create the worktree: {error}"), Color::Error)),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        self.start_home_chat(workspace, text, cx);
+    }
+
+    /// The environment chip says "New worktree" and the folder is a git project.
+    fn home_uses_worktree(&self, cx: &App) -> bool {
+        Settings::get(cx).new_chat_environment == "worktree"
+            && self.home.workspace.as_deref().is_some_and(crate::worktree::in_repository)
+    }
+
+    fn start_home_chat(&mut self, workspace: PathBuf, text: String, cx: &mut Context<Self>) {
         // add_workspace keys entries by the canonical path; look the chat up the same way.
         let workspace = workspace.canonicalize().map(crate::sessions::plain_path).unwrap_or(workspace);
         self.add_workspace(workspace.clone(), cx);
@@ -418,7 +456,9 @@ impl HubView {
             Some((_, _, name)) => name.into(),
             None => "Choose a model".into(),
         };
-        let has_text = !self.home.input.read(cx).text().trim().is_empty();
+        let has_text = !self.home.input.read(cx).text().trim().is_empty() && !self.home.creating_worktree;
+        let in_repository = self.home.workspace.as_deref().is_some_and(crate::worktree::in_repository);
+        let worktree = Settings::get(cx).new_chat_environment == "worktree";
         // Thinking only matters for models that reason (or the unknown default).
         let reasons = match &self.home.model {
             None => true,
@@ -527,6 +567,14 @@ impl HubView {
                         HomeMenu::Workspace,
                         cx,
                     ))
+                    .when(in_repository, |row| {
+                        let (icon, label) = if worktree {
+                            (IconName::GitBranch, "New worktree")
+                        } else {
+                            (IconName::Monitor, "Local")
+                        };
+                        row.child(chip("home-environment", icon, label.into(), HomeMenu::Environment, cx))
+                    })
                     .child(div().flex_1())
                     .when(reasons, |row| {
                         row.child(chip("home-thinking", IconName::Compact, thinking_label, HomeMenu::Thinking, cx))
@@ -681,6 +729,22 @@ impl HubView {
                         this.prompt_add_workspace(&AddWorkspace, window, cx);
                     })),
                 );
+            }
+            HomeMenu::Environment => {
+                let current = Settings::get(cx).new_chat_environment.clone();
+                for (value, icon, label) in [
+                    ("local", IconName::Monitor, "Local"),
+                    ("worktree", IconName::GitBranch, "New worktree"),
+                ] {
+                    list = list.child(
+                        item(format!("home-env-{value}").into(), Some(icon), label.into(), current == value)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.home.menu = None;
+                                crate::settings::set(cx, "new_chat_environment", value.into());
+                                cx.notify();
+                            })),
+                    );
+                }
             }
             HomeMenu::Model => {
                 let colors = cx.theme().colors.clone();

@@ -59,6 +59,10 @@ const DEFAULT_FILE: &str = r#"// Crust settings.
   "permission_mode": "full",
   // Model for auto mode as "provider/model"; empty uses the session's model.
   "auto_model": "",
+
+  // Where a new chat in a git project starts: "local" (the project's own
+  // checkout) or "worktree" (a new git worktree on its own branch).
+  "new_chat_environment": "local",
 }
 "#;
 
@@ -77,6 +81,8 @@ pub struct Settings {
     pub permission_mode: String,
     /// "provider/model" that judges tool calls in auto mode; empty: the session's model.
     pub auto_model: String,
+    /// "local" or "worktree": where a new chat in a git project starts.
+    pub new_chat_environment: String,
     /// Overview panel sections, in order: workspace, context, usage, tasks, changes.
     pub panel_sections: Vec<String>,
     /// "provider/model" picked most recently, for new chats from home.
@@ -98,6 +104,7 @@ impl Default for Settings {
             verbosity: "balanced".into(),
             permission_mode: "full".into(),
             auto_model: String::new(),
+            new_chat_environment: "local".into(),
             panel_sections: PANEL_SECTIONS.iter().map(|section| section.to_string()).collect(),
             last_model: String::new(),
             plugin_values: serde_json::Map::new(),
@@ -144,6 +151,7 @@ impl Settings {
             verbosity: choice(value, "verbosity", &["everything", "balanced", "essentials"], defaults.verbosity),
             permission_mode: choice(value, "permission_mode", &["full", "auto", "edits", "ask", "plan"], defaults.permission_mode),
             auto_model: value["auto_model"].as_str().unwrap_or_default().trim().to_string(),
+            new_chat_environment: choice(value, "new_chat_environment", &["local", "worktree"], defaults.new_chat_environment),
             panel_sections: match value["panel_sections"].as_array() {
                 Some(list) => list
                     .iter()
@@ -665,6 +673,10 @@ mod tests {
         assert_eq!(parse(&updated).unwrap().verbosity, "essentials");
         let added = set_top_level_value(&with_bom, "auto_model", &json!("a/b"));
         assert_eq!(parse(&added).unwrap().auto_model, "a/b");
+        let worktree = set_top_level_value(&with_bom, "new_chat_environment", &json!("worktree"));
+        assert_eq!(parse(&worktree).unwrap().new_chat_environment, "worktree");
+        let unknown = set_top_level_value(&with_bom, "new_chat_environment", &json!("cloud"));
+        assert_eq!(parse(&unknown).unwrap().new_chat_environment, "local");
     }
 
     #[test]

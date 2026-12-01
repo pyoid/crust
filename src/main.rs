@@ -31,6 +31,7 @@ mod text_input;
 mod ui;
 mod updater;
 mod window_frame;
+mod worktree;
 
 use std::path::PathBuf;
 
