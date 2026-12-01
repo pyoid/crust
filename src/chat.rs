@@ -97,7 +97,9 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 const MAX_RECORDS_PER_UPDATE: usize = 256;
 const LIST_OVERDRAW: f32 = 600.;
 const CONTENT_MAX_WIDTH: f32 = 760.;
-/// Horizontal row padding; the fork button sits in the left one.
+/// Below this composer width the permission and experience chips show only their icons.
+const NARROW_COMPOSER: f32 = 680.;
+/// Horizontal row padding.
 const ROW_GUTTER: f32 = 28.;
 const ROW_GROUP: &str = "chat-row";
 const TOOL_OUTPUT_PREVIEW_LINES: usize = 12;
@@ -491,6 +493,8 @@ pub struct ChatView {
     tasks: Vec<controls::Task>,
     goal: String,
     tasks_open: bool,
+    /// The composer's width at the last paint; narrow composers keep chips to their icons.
+    composer_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     usage_open: bool,
@@ -662,7 +666,8 @@ impl ChatView {
             mode_before_plan: "full".to_string(),
             tasks: Vec::new(),
             goal: String::new(),
-            tasks_open: true,
+            tasks_open: false,
+            composer_width: std::rc::Rc::new(std::cell::Cell::new(CONTENT_MAX_WIDTH)),
             compaction_reserve: None,
             usage_open: false,
             usage_closed_at: None,
@@ -3576,16 +3581,20 @@ impl ChatView {
     fn render_model_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let open = self.model_picker.is_some();
+        let logo = self
+            .model
+            .as_ref()
+            .and_then(|model| crate::providers::provider_logo(&model.provider))
+            .unwrap_or(IconName::Bot);
         let chip = h_flex()
             .id("model-chip")
-            // Same chip as the home composer: 32px control, 14px label.
-            .gap(px(8.))
+            // The same quiet chip as Build | Plan and the experience chip.
+            .gap(px(6.))
             .h(px(32.))
-            .px(px(12.))
+            .px(px(10.))
             .min_w(px(0.))
             .rounded_full()
             .cursor_pointer()
-            .bg(colors.element_background)
             .when(open, |this| this.bg(colors.element_active))
             .hover(|style| style.bg(colors.element_hover))
             .active(|style| style.bg(colors.ghost_element_active))
@@ -3595,15 +3604,19 @@ impl ChatView {
                 this.toggle_model_picker(&ToggleModelPicker, window, cx)
             }))
             .tooltip(Tooltip::with_keys("Change model", "⌘⇧M"))
-            .when(self.switching_model, |this| {
-                this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
+            .child(if self.switching_model {
+                Spinner::new().size(IconSize::XSmall).color(Color::Accent).into_any_element()
+            } else {
+                Icon::new(logo).size(IconSize::XSmall).color(Color::Muted).into_any_element()
             })
-            // Pill like the home composer: model name, then the effort in muted text.
+            // Model name, then the effort in muted text.
             .child(
                 div()
+                    .min_w(px(56.))
                     .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.model.as_ref().map_or("Model".to_string(), |model| {
+                    .text_color(if self.model.is_some() { colors.text } else { colors.text_muted })
+                    .truncate()
+                    .child(self.model.as_ref().map_or("Choose model".to_string(), |model| {
                         crate::providers::strip_context(&model.name)
                     })),
             )
@@ -3828,6 +3841,29 @@ impl ChatView {
                                 window.focus(&composer_focus);
                                 cx.stop_propagation();
                             })
+                            // Measures the composer for the next frame (no container queries in gpui).
+                            .child(
+                                gpui::canvas(
+                                    {
+                                        let width = self.composer_width.clone();
+                                        let this = cx.entity().downgrade();
+                                        move |bounds, _, cx| {
+                                            let now = f32::from(bounds.size.width);
+                                            if (now < NARROW_COMPOSER) != (width.get() < NARROW_COMPOSER) {
+                                                cx.defer(move |cx| {
+                                                    this.update(cx, |_, cx| cx.notify()).ok();
+                                                });
+                                            }
+                                            width.set(now);
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            )
                             // Inset so the caret and text clear the rounded corners.
                             .child(div().px(px(10.)).pt(px(8.)).child(self.composer.clone()))
                             .child(
@@ -3845,8 +3881,8 @@ impl ChatView {
                                     .child(div().flex_1())
                                     .child(self.render_permission_chip(cx))
                                     .child(self.render_model_chip(cx))
-                                    .children(self.render_usage_ring(cx))
-                                    .child(actions),
+                                    .children(self.render_usage_ring(cx).map(|ring| div().flex_none().child(ring)))
+                                    .child(actions.flex_none()),
                             ),
                     ),
             )

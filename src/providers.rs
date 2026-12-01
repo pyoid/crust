@@ -1969,7 +1969,7 @@ pub fn format_context(tokens: u64) -> String {
 }
 
 /// pi provider ids (and regional variants like `minimax-cn`) to their logos.
-fn provider_logo(id: &str) -> Option<IconName> {
+pub fn provider_logo(id: &str) -> Option<IconName> {
     let logos: [(&str, IconName); 32] = [
         ("claude-code", IconName::LogoClaudecode),
         ("anthropic", IconName::LogoClaude),

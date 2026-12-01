@@ -127,8 +127,7 @@ impl ChatView {
         let colors = cx.theme().colors.clone();
         let current = Settings::get(cx).permission_mode.clone();
         let (_, label, _, icon) = MODES.iter().find(|(value, ..)| *value == current).unwrap_or(&MODES[4]);
-        // Next to the Build | Plan switch the chip keeps to its icon, for room.
-        let compact = Settings::get(cx).pi_experience != "classic";
+        let narrow = self.composer_width.get() < super::NARROW_COMPOSER;
         let chip = h_flex()
             .id("permission-chip")
             .h(px(32.))
@@ -143,13 +142,14 @@ impl ChatView {
                 this.permission_menu = !this.permission_menu;
                 cx.notify();
             }))
-            .tooltip(Tooltip::with_keys(if compact { format!("Permissions: {label}") } else { "Permissions".to_string() }, "Shift+Tab"))
-            .child(Icon::new(*icon).size(IconSize::Small).color(if current == "full" {
+            .tooltip(Tooltip::with_keys(format!("When pi may act on its own: {label}"), "Shift+Tab"))
+            .child(Icon::new(*icon).size(IconSize::XSmall).color(if current == "full" {
                 Color::Muted
             } else {
                 Color::Accent
             }))
-            .when(!compact, |this| this.child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label)));
+            // A narrow composer keeps to the icon; the tooltip names it.
+            .when(!narrow, |this| this.child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label)));
 
         let menu = self.permission_menu.then(|| {
             let mut list = v_flex()
@@ -241,6 +241,7 @@ impl ChatView {
             return None;
         }
         let plan = settings.permission_mode == "plan";
+        let narrow = self.composer_width.get() < super::NARROW_COMPOSER;
         let colors = cx.theme().colors.clone();
         let segment = |id: &'static str, label: &'static str, icon: IconName, on: bool, tooltip: &'static str, cx: &mut Context<Self>| {
             let selected = on == plan;
@@ -263,7 +264,9 @@ impl ChatView {
                 } else {
                     Color::Muted
                 }))
-                .child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Default } else { Color::Muted }))
+                .when(!narrow, |this| {
+                    this.child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Default } else { Color::Muted }))
+                })
         };
         Some(
             h_flex()
@@ -282,6 +285,7 @@ impl ChatView {
         let colors = cx.theme().colors.clone();
         let current = Settings::get(cx).pi_experience.clone();
         let (_, label, _, icon) = EXPERIENCES.iter().find(|(value, ..)| *value == current).unwrap_or(&EXPERIENCES[0]);
+        let narrow = self.composer_width.get() < super::NARROW_COMPOSER;
         let chip = h_flex()
             .id("experience-chip")
             .h(px(32.))
@@ -296,9 +300,9 @@ impl ChatView {
                 this.experience_menu = !this.experience_menu;
                 cx.notify();
             }))
-            .tooltip(Tooltip::text("Pi experience"))
+            .tooltip(Tooltip::text(format!("Pi experience: {label}")))
             .child(Icon::new(*icon).size(IconSize::XSmall).color(Color::Muted))
-            .child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label));
+            .when(!narrow, |this| this.child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label)));
 
         let menu = self.experience_menu.then(|| {
             let mut list = v_flex()
