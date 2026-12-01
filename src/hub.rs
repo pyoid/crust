@@ -4986,19 +4986,23 @@ impl HubView {
             }
             None => ("Crust".to_string(), None),
         };
-        // Leave the centred search its space: about 7.5 px per character.
-        let title_room = (f32::from(window.viewport_size().width) / 2. - 260.).max(80.);
-        let breadcrumb = Label::new(home::shorten(&title, (title_room / 7.5) as usize))
+        // The chat's branch, quietly, after its title.
+        let branch_name = self
+            .active_chat
+            .as_ref()
+            .filter(|_| in_chat)
+            .and_then(|_| self.diff_panel.read(cx).branch()?.name.clone());
+        let search_width = (window.viewport_size().width * 0.32).clamp(px(220.), px(420.));
+        // Leave the centred search and the branch their space: about 8 px per
+        // character, so the title ends on an ellipsis instead of being clipped.
+        let branch_room = branch_name.as_ref().map_or(0., |name| 36. + 7. * name.chars().count().min(24) as f32);
+        let title_room = (f32::from(window.viewport_size().width - search_width) / 2. - 80. - branch_room).max(80.);
+        let breadcrumb = Label::new(home::shorten(&title, (title_room / 8.) as usize))
             .weight(FontWeight::SEMIBOLD)
             .color(text_color)
             .truncate()
             .into_any_element();
-        // The chat's branch, quietly, after its title.
-        let branch = self
-            .active_chat
-            .as_ref()
-            .filter(|_| in_chat)
-            .and_then(|_| self.diff_panel.read(cx).branch()?.name.clone())
+        let branch = branch_name
             .map(|name| {
                 h_flex()
                     .flex_none()
@@ -5043,25 +5047,25 @@ impl HubView {
 
         let corners = crate::window_frame::content_corners(window);
         let palette_open = self.palette.is_some();
-        let search_width = (window.viewport_size().width * 0.32).clamp(px(220.), px(420.));
         let search = h_flex()
             .id("title-search")
             .flex_none()
             .w(search_width)
-            .h(px(34.))
-            .px(px(12.))
+            .h(px(32.))
+            .pl(px(12.))
+            .pr(px(8.))
             .gap(px(8.))
             .rounded_full()
             .border_1()
             .border_color(if palette_open { colors.border_focused } else { colors.border_variant })
-            .bg(colors.elevated_surface_background)
+            .bg(colors.editor_background)
             .cursor_pointer()
-            .hover(|style| style.border_color(colors.border))
+            .hover(|style| style.bg(colors.elevated_surface_background))
             // Not a drag handle: pressing here never moves the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))
-            .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-            .child(div().flex_1().min_w(px(0.)).child(Label::new("Search").color(Color::Muted)))
+            .child(Icon::new(IconName::Search).size(IconSize::XSmall).color(Color::Muted))
+            .child(div().flex_1().min_w(px(0.)).child(Label::new("Search chats and commands").size(LabelSize::Small).color(Color::Muted).truncate()))
             .child(KeyHint::new("⌘K"));
         h_flex()
             .id("title-bar")
@@ -5167,8 +5171,9 @@ impl HubView {
             ),
         };
         Some(
+            // No pressed fill: the open panel already shows the state.
             IconButton::new(id, icon)
-                .toggle_state(dock.open)
+                .icon_color(if dock.open { Color::Default } else { Color::Muted })
                 .tooltip(Tooltip::with_keys(title, keys))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let open = !this.docks.dock(side).open;
