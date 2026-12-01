@@ -687,8 +687,13 @@ impl HubView {
         let expanded: Vec<PathBuf> = this
             .workspaces
             .iter()
-            // shortcut: pins do not record their project, so any pin loads every project; store it if lists get slow.
-            .filter(|entry| entry.expanded || !this.pinned_sessions.is_empty())
+            // A collapsed project still loads when it holds a pin, found by its session folder.
+            .filter(|entry| {
+                entry.expanded
+                    || sessions::session_directories(&entry.path).iter().any(|directory| {
+                        this.pinned_sessions.iter().any(|file| file.parent() == Some(directory.as_path()))
+                    })
+            })
             .map(|entry| entry.path.clone())
             .collect();
         for path in expanded {
