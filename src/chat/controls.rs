@@ -635,6 +635,45 @@ impl ChatView {
         )
     }
 
+    /// Diff comments waiting for the next message, as removable chips.
+    pub(super) fn render_review_comments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.review_comments.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let chips = self.review_comments.iter().enumerate().map(|(index, comment)| {
+            let file = comment.path.rsplit('/').next().unwrap_or(&comment.path);
+            let text = format!("{file}:{} — {}", comment.line, crate::sessions::one_line(&comment.comment, 60));
+            h_flex()
+                .id(("review-comment", index))
+                .max_w(px(320.))
+                .h(px(26.))
+                .pl(px(8.))
+                .pr(px(2.))
+                .gap(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(colors.elevated_surface_background)
+                .tooltip(Tooltip::text(format!("{}\n{}", comment.location(), comment.comment)))
+                .child(Icon::new(IconName::MessageSquare).size(IconSize::XSmall).color(Color::Accent))
+                .child(div().flex_1().min_w(px(0.)).child(Label::new(text).size(LabelSize::Small).truncate()))
+                .child(
+                    IconButton::new(("review-comment-remove", index), IconName::Close)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Remove"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.review_comments.len() {
+                                this.review_comments.remove(index);
+                                cx.notify();
+                            }
+                        })),
+                )
+        });
+        Some(h_flex().flex_wrap().gap(px(6.)).children(chips).into_any_element())
+    }
+
     /// `/goal clear` through pi, so the plugin forgets the goal too.
     fn clear_goal(&mut self, cx: &mut Context<Self>) {
         let mut command = json!({ "type": "prompt", "message": "/goal clear" });

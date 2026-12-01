@@ -452,6 +452,8 @@ pub struct ChatView {
     forked: bool,
     /// Runs started so far (`agent_start`), to announce each finished one once.
     runs: u64,
+    /// Diff line comments from the Changes panel, sent with the next message.
+    review_comments: Vec<crate::diff::ReviewComment>,
     /// Built-in commands plus pi's (`get_commands`).
     slash_commands: Vec<slash::SlashCommand>,
     slash_highlight: usize,
@@ -642,6 +644,7 @@ impl ChatView {
             side_question: None,
             forked: false,
             runs: 0,
+            review_comments: Vec::new(),
             slash_commands: slash::builtin(),
             slash_highlight: 0,
             slash_dismissed: None,
@@ -1128,13 +1131,13 @@ impl ChatView {
         // Chips for pasted files and images become their paths here.
         let text = self.composer.read(cx).submit_text();
         let message = text.trim();
-        if message.is_empty() || !matches!(self.connection, Connection::Ready(_)) {
+        if (message.is_empty() && self.review_comments.is_empty()) || !matches!(self.connection, Connection::Ready(_)) {
             return;
         }
         if self.compacting || self.navigating.is_some() {
             return;
         }
-        if let Some((name, arguments)) = slash::parse(message) {
+        if let Some((name, arguments)) = slash::parse(message).filter(|_| self.review_comments.is_empty()) {
             let (name, arguments) = (name.to_string(), arguments.to_string());
             if self.run_builtin(&name, &arguments, window, cx) {
                 self.composer.update(cx, |composer, cx| composer.clear(cx));
@@ -1143,16 +1146,23 @@ impl ChatView {
             }
         }
 
-        let message = message.to_string();
+        let message = crate::diff::with_review(&self.review_comments, message);
         if self.is_running() && !steer {
             self.queued.push(message);
+            self.review_comments.clear();
             self.composer.update(cx, |composer, cx| composer.clear(cx));
             cx.notify();
             return;
         }
         if self.send_message(&message, cx) {
+            self.review_comments.clear();
             self.composer.update(cx, |composer, cx| composer.clear(cx));
         }
+    }
+
+    pub fn add_review_comment(&mut self, comment: crate::diff::ReviewComment, cx: &mut Context<Self>) {
+        self.review_comments.push(comment);
+        cx.notify();
     }
 
     /// Sends a prompt typed somewhere else (the home composer), after
@@ -3675,7 +3685,7 @@ impl ChatView {
             Some((_, files)) => Some(self.render_mention_menu(&files, cx)),
             None => (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx)),
         };
-        let has_text = !self.composer.read(cx).text().trim().is_empty();
+        let has_text = !self.composer.read(cx).text().trim().is_empty() || !self.review_comments.is_empty();
 
         let subagents_pill = self.render_subagents_pill(cx);
         // Fixed height, so the list does not jump when activity appears.
@@ -3812,6 +3822,7 @@ impl ChatView {
                     .child(activity_line)
                     .children(self.render_pinned(cx))
                     .children(self.render_queue(cx))
+                    .children(self.render_review_comments(cx))
                     .child(
                         v_flex()
                             .relative()

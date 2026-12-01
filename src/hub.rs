@@ -558,6 +558,12 @@ impl HubView {
             .and_then(load_terminal_height)
             .unwrap_or(drawer::DEFAULT_HEIGHT);
         let diff_panel = cx.new(DiffPanel::new);
+        cx.subscribe(&diff_panel, |this: &mut Self, _, comment: &crate::diff::ReviewComment, cx| {
+            if let Some(chat) = &this.active_chat {
+                chat.update(cx, |chat, cx| chat.add_review_comment(comment.clone(), cx));
+            }
+        })
+        .detach();
         let files_panel = cx.new(FilesPanel::new);
         cx.subscribe(
             &files_panel,
