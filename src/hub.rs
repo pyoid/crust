@@ -3106,12 +3106,42 @@ impl HubView {
             .into_any_element()
     }
 
+    /// Esc: closes every open menu and popover, then focuses the composer.
+    /// True when one was open.
+    fn close_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut open = self.session_menu.take().is_some()
+            | self.app_menu.take().is_some()
+            | self.open_in_menu.take().is_some()
+            | self.run_menu.take().is_some()
+            | self.panel_menu.take().is_some()
+            | self.update_popover.take().is_some()
+            | self.home.menu.take().is_some();
+        open |= self.diff_panel.update(cx, |diff, cx| diff.close_menus(cx));
+        if let Some(chat) = self.active_chat.clone() {
+            open |= chat.update(cx, |chat, cx| chat.close_menus(window, cx));
+        }
+        if open {
+            if self.settings_page.is_none() && !self.providers_open && !self.search_open {
+                match &self.active_chat {
+                    Some(_) => self.focus_active_chat = true,
+                    None => self.home.focus = true,
+                }
+            }
+            cx.notify();
+        }
+        open
+    }
+
     /// The session menu's one-letter keys, while it is open.
     fn on_session_menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = &self.session_menu else { return };
         if event.keystroke.modifiers.modified() {
             return;
         }
+        if event.keystroke.key == "escape" && self.close_menus(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let Some(menu) = &self.session_menu else { return };
         let row = menu.row.clone();
         let running = row.open_chat.as_ref().is_some_and(|view| view.read(cx).is_running());
         match event.keystroke.key.as_str() {
@@ -5362,6 +5392,12 @@ impl Render for HubView {
             .on_action(cx.listener(Self::open_session_search))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .capture_key_down(cx.listener(Self::on_session_menu_key))
+            // Esc in the composer is bound to stop the run; an open menu closes first.
+            .capture_action(cx.listener(|this, _: &crate::chat::CancelRun, window, cx| {
+                if this.close_menus(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(Self::open_in_favourite))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(Self::next_tab))

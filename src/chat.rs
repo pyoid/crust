@@ -2442,6 +2442,20 @@ impl ChatView {
         }
     }
 
+    /// Esc: closes the composer's open menus and popovers. True when one was open.
+    pub fn close_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let open = self.model_picker.is_some() || self.permission_menu || self.experience_menu || self.stash_open || self.usage_open;
+        self.close_model_picker(window, cx);
+        self.close_usage(cx);
+        self.permission_menu = false;
+        self.experience_menu = false;
+        self.stash_open = false;
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
     fn filtered_models(&self, cx: &App) -> Vec<ModelInfo> {
         let query = self
             .model_picker

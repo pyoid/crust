@@ -418,6 +418,15 @@ impl DiffPanel {
         self.branch_picker.clone()
     }
 
+    /// Esc: closes the git actions menu and the branch picker. True when one was open.
+    pub fn close_menus(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.actions_open) | self.branch_picker.update(cx, |picker, cx| picker.close(cx));
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
     fn run_git_action(&mut self, action: GitAction, cx: &mut Context<Self>) {
         let State::Loaded(changes) = &self.state else {
             return;

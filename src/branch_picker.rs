@@ -78,6 +78,14 @@ impl BranchPicker {
         cx.notify();
     }
 
+    pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.open);
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
     /// `git switch`, or `git switch -c` when `create`. A failure (local
     /// changes in the way, a bad name) shows git's own message.
     fn switch(&mut self, branch: String, create: bool, cx: &mut Context<Self>) {
