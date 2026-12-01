@@ -363,6 +363,8 @@ pub struct HubView {
     title_bar_drag_pending: bool,
     /// Hidden from the sidebar by the user (app state, pi's files untouched).
     hidden_sessions: HashSet<PathBuf>,
+    /// Chats whose run ended while another chat was on screen.
+    unread: HashSet<gpui::EntityId>,
     /// Workspaces whose hidden sessions are shown for now.
     show_hidden: HashSet<PathBuf>,
     session_menu: Option<SessionMenu>,
@@ -577,6 +579,7 @@ impl HubView {
             focus_active_chat: false,
             title_bar_drag_pending: false,
             hidden_sessions: HashSet::new(),
+            unread: HashSet::new(),
             show_hidden: HashSet::new(),
             session_menu: None,
             app_menu: None,
@@ -1737,6 +1740,7 @@ impl HubView {
         self.settings_page = None;
         self.providers_open = false;
         self.search_open = false;
+        self.unread.remove(&view.entity_id());
         self.active_chat = Some(view);
         self.focus_active_chat = true;
         self.notice = None;
@@ -1769,6 +1773,12 @@ impl HubView {
             ChatEvent::NeedsInput(question) => {
                 if !self.window_active {
                     crate::platform::notify(&format!("pi needs you · {}", chat.read(cx).title()), question);
+                }
+            }
+            ChatEvent::Finished => {
+                if self.active_chat.as_ref() != Some(&chat) {
+                    self.unread.insert(chat.entity_id());
+                    cx.notify();
                 }
             }
             ChatEvent::Settled => {
@@ -2100,15 +2110,18 @@ impl HubView {
         let chat = view.read(cx);
         let title = chat.title();
         let marker = match chat.status() {
-            ChatStatus::Busy => Spinner::new()
-                .size(IconSize::XSmall)
-                .color(Color::Accent)
-                .into_any_element(),
             ChatStatus::Stopped => Indicator::dot(Color::Error).into_any_element(),
-            ChatStatus::Ready => Icon::new(IconName::Message)
-                .size(IconSize::XSmall)
-                .color(Color::Muted)
-                .into_any_element(),
+            status => self.chat_marker(&view, cx).unwrap_or_else(|| match status {
+                // Loading history.
+                ChatStatus::Busy => Spinner::new()
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                _ => Icon::new(IconName::Message)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            }),
         };
         let id = view.entity_id();
         let group: SharedString = format!("session-tab:{id}").into();
@@ -2779,6 +2792,34 @@ impl HubView {
         }
     }
 
+    /// What an open chat is up to, for its sidebar row and tab: asks you
+    /// something (amber), works (spinner), finished unseen (gold).
+    fn chat_marker(&self, view: &Entity<ChatView>, cx: &App) -> Option<AnyElement> {
+        let chat = view.read(cx);
+        if chat.needs_input() {
+            // Haloed, so it reads apart from the gold "finished" dot.
+            let amber = cx.theme().colors.warning;
+            Some(
+                div()
+                    .flex_none()
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(amber.opacity(0.3))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(6.)).rounded_full().bg(amber))
+                    .into_any_element(),
+            )
+        } else if chat.is_running() {
+            Some(Spinner::new().size(IconSize::XSmall).color(Color::Accent).into_any_element())
+        } else if self.unread.contains(&view.entity_id()) {
+            Some(Indicator::dot(Color::Accent).into_any_element())
+        } else {
+            None
+        }
+    }
+
     fn render_session_row(&self, row: SessionRow, cx: &mut Context<Self>) -> AnyElement {
         let is_active = row
             .open_chat
@@ -2792,17 +2833,11 @@ impl HubView {
             self.opening_session.as_ref() == Some(file) || self.renaming_sessions.contains(file)
         });
 
-        let marker = if is_running || is_busy {
-            Spinner::new()
-                .size(IconSize::XSmall)
-                .color(if is_running {
-                    Color::Accent
-                } else {
-                    Color::Muted
-                })
-                .into_any_element()
-        } else if row.open_chat.is_some() {
-            Indicator::dot(Color::Muted).into_any_element()
+        let marker = if is_busy {
+            Spinner::new().size(IconSize::XSmall).color(Color::Muted).into_any_element()
+        } else if let Some(view) = &row.open_chat {
+            self.chat_marker(view, cx)
+                .unwrap_or_else(|| Indicator::dot(Color::Muted).into_any_element())
         } else {
             div().into_any_element()
         };

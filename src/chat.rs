@@ -261,6 +261,8 @@ pub enum ChatEvent {
     Changed,
     /// pi finished all automatic work; the session file is up to date.
     Settled,
+    /// A run ended (unlike `Settled`, never sent for a title update).
+    Finished,
     /// pi asks the user something (a permission or an extension dialog).
     NeedsInput(String),
     /// `/new`: start a new session in the same project.
@@ -944,6 +946,11 @@ impl ChatView {
         self.running || self.pending_prompt
     }
 
+    /// pi waits on a question or a permission.
+    pub fn needs_input(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     pub fn title(&self) -> String {
         if let Some(name) = &self.session_name {
             return name.clone();
@@ -1224,6 +1231,9 @@ impl ChatView {
         }
         if settled || std::mem::take(&mut self.forked) {
             cx.emit(ChatEvent::Settled);
+        }
+        if settled {
+            cx.emit(ChatEvent::Finished);
         }
         cx.notify();
     }
