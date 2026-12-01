@@ -81,6 +81,7 @@ actions!(
         FindInChat,
         FindClose,
         StashDraft,
+        SubmitSteer,
     ]
 );
 
@@ -106,6 +107,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Submit, Some(text_input::KEY_CONTEXT)),
         KeyBinding::new("escape", CancelRun, Some(KEY_CONTEXT)),
+        // Enter queues while pi works; this steers the run right away.
+        KeyBinding::new(&crate::keys::binding("cmd-enter"), SubmitSteer, Some(KEY_CONTEXT)),
         // Claude Code's convention: Shift+Tab steps through permission modes.
         KeyBinding::new("shift-tab", CyclePermission, Some(KEY_CONTEXT)),
         KeyBinding::new(
@@ -486,6 +489,8 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
+    /// Messages typed while pi worked; the first goes out when the run ends.
+    queued: Vec<String>,
     rows: Vec<Row>,
     list_state: ListState,
     active_assistant: Option<usize>,
@@ -663,6 +668,7 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
+            queued: Vec::new(),
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
@@ -1071,6 +1077,12 @@ impl ChatView {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_with(false, window, cx);
+    }
+
+    /// Sends the composer. While pi works the message waits in the queue
+    /// unless `steer`, which hands it to the running turn.
+    fn submit_with(&mut self, steer: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             let text = self.composer.read(cx).submit_text();
             if self.submit_to_dialog(&text, cx) {
@@ -1107,6 +1119,12 @@ impl ChatView {
         }
 
         let message = message.to_string();
+        if self.is_running() && !steer {
+            self.queued.push(message);
+            self.composer.update(cx, |composer, cx| composer.clear(cx));
+            cx.notify();
+            return;
+        }
         if self.send_message(&message, cx) {
             self.composer.update(cx, |composer, cx| composer.clear(cx));
         }
@@ -1202,11 +1220,13 @@ impl ChatView {
         let summary_before = (self.is_running(), self.title(), self.session_file.clone());
         let mut changed = Vec::new();
         let mut settled = false;
+        let mut stopped = false;
         self.forward_to_plugins(&batch, cx);
         for message in batch {
             match message {
                 JsonlMessage::Record(record) => {
                     settled |= record["type"] == "agent_settled";
+                    stopped |= record["type"] == "agent_settled" && record["aborted"] == true;
                     self.apply_record(&record, &mut changed, cx);
                 }
                 JsonlMessage::Malformed(line) => self.push_notice(
@@ -1234,6 +1254,11 @@ impl ChatView {
         }
         if settled {
             cx.emit(ChatEvent::Finished);
+        }
+        // A stopped run keeps the queue: you stopped for a reason.
+        if settled && !stopped && !self.is_running() && !self.queued.is_empty() {
+            let next = self.queued.remove(0);
+            self.send_message(&next, cx);
         }
         cx.notify();
     }
@@ -3498,6 +3523,11 @@ impl ChatView {
                 this.child(div().flex_1()).children(subagents_pill).child(
                     h_flex()
                         .gap(px(4.))
+                        .when(has_text, |this| {
+                            this.child(Label::new("to steer").size(LabelSize::XSmall).color(Color::Placeholder))
+                                .child(KeyHint::new("⌘↩"))
+                                .child(div().w(px(6.)))
+                        })
                         .child(
                             Label::new("to stop")
                                 .size(LabelSize::XSmall)
@@ -3507,8 +3537,8 @@ impl ChatView {
                 )
             });
 
-        let send_tooltip = if self.running {
-            "Steer the run"
+        let send_tooltip = if self.is_running() {
+            "Queue for after this run"
         } else {
             "Send"
         };
@@ -3604,6 +3634,7 @@ impl ChatView {
                     .gap(px(6.))
                     .child(activity_line)
                     .children(self.render_pinned(cx))
+                    .children(self.render_queue(cx))
                     .child(
                         v_flex()
                             .relative()
@@ -3805,6 +3836,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::history_up))
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(|this, _: &SubmitSteer, window, cx| this.submit_with(true, window, cx)))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))

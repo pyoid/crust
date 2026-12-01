@@ -543,6 +543,82 @@ impl ChatView {
         Some(pinned.into_any_element())
     }
 
+    /// Messages waiting for the run to end, above the composer.
+    pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.queued.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let rows = self.queued.iter().enumerate().map(|(index, text)| {
+            let text = crate::sessions::one_line(&crate::attachments::display_text(text), 200);
+            h_flex()
+                .h(px(30.))
+                .pl(px(8.))
+                .pr(px(2.))
+                .gap(px(8.))
+                .child(Icon::new(IconName::History).size(IconSize::XSmall).color(Color::Muted))
+                .child(div().flex_1().min_w(px(0.)).child(Label::new(text).size(LabelSize::Small).truncate()))
+                .child(
+                    IconButton::new(("queued-steer", index), IconName::Zap)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Steer now"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.queued.len() {
+                                let text = this.queued.remove(index);
+                                this.send_message(&text, cx);
+                            }
+                        })),
+                )
+                .child(
+                    IconButton::new(("queued-edit", index), IconName::Pencil)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Edit"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if index < this.queued.len() {
+                                let text = this.queued.remove(index);
+                                let draft = this.composer.read(cx).text().trim().to_string();
+                                let text = if draft.is_empty() { text } else { format!("{text}\n\n{draft}") };
+                                this.composer.update(cx, |composer, cx| composer.set_text(text, cx));
+                                window.focus(&this.composer.read(cx).focus_handle(cx));
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    IconButton::new(("queued-remove", index), IconName::Close)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Remove"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.queued.len() {
+                                this.queued.remove(index);
+                                cx.notify();
+                            }
+                        })),
+                )
+        });
+        Some(
+            v_flex()
+                .w_full()
+                .px(px(6.))
+                .py(px(4.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(colors.elevated_surface_background)
+                .child(
+                    div()
+                        .px(px(8.))
+                        .pt(px(2.))
+                        .child(Label::new(format!("Queued · {}", self.queued.len())).size(LabelSize::XSmall).color(Color::Muted)),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     /// `/goal clear` through pi, so the plugin forgets the goal too.
     fn clear_goal(&mut self, cx: &mut Context<Self>) {
         let mut command = json!({ "type": "prompt", "message": "/goal clear" });
