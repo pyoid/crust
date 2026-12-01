@@ -10,6 +10,8 @@
  *     everyday  + plan mode (/plan) that ends in a plan card (propose_plan),
  *               a goal (/goal) and a pinned task list (todo_write)
  *     agentic   + subagents (the subagent tool) on top of everyday
+ * - "autopilot": true   agentic with a goal set keeps going, up to
+ *     MAX_AUTOPILOT_TURNS extra turns, until it calls goal_done
  * - "permission_mode": "full" | "auto" | "edits" | "ask" | "plan"
  *     full   pi's default, every tool runs
  *     auto   read-only tools run; a model ("auto_model", default: the
@@ -30,6 +32,8 @@ const GOAL_KEY = "crust:goal";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "todo_write", "goal_done", "propose_plan"]);
 const EDIT_TOOLS = new Set(["write", "edit"]);
 const MAX_SUBAGENTS = 4;
+// shortcut: a fixed cap stops a model that never calls goal_done; make it a setting if people ask.
+const MAX_AUTOPILOT_TURNS = 6;
 
 type Experience = "classic" | "everyday" | "agentic";
 type PermissionMode = "full" | "auto" | "edits" | "ask" | "plan";
@@ -185,7 +189,7 @@ export default function (pi: any) {
 		}
 		if (SETTINGS) {
 			rules.push(
-				`You are running inside Crust, a desktop app for pi. Its settings file is ${SETTINGS} (JSON with comments). You may edit it to change the app for the user: "theme", "pi_experience" (classic, everyday, agentic), "verbosity" (everything, balanced, essentials), "permission_mode" (full, auto, edits, ask, plan) and "auto_model". The app applies edits immediately.`,
+				`You are running inside Crust, a desktop app for pi. Its settings file is ${SETTINGS} (JSON with comments). You may edit it to change the app for the user: "theme", "pi_experience" (classic, everyday, agentic), "autopilot" (true or false), "verbosity" (everything, balanced, essentials), "permission_mode" (full, auto, edits, ask, plan) and "auto_model". The app applies edits immediately.`,
 			);
 		}
 	});
@@ -305,6 +309,29 @@ export default function (pi: any) {
 				details: { plan },
 			};
 		},
+	});
+
+	// ---- Autopilot (agentic): keep going until the goal is met, a few turns at most.
+	let autopilotTurns = 0;
+	pi.on("input", () => {
+		autopilotTurns = 0;
+	});
+	pi.on("agent_before_settle", (event: any) => {
+		if (experience() !== "agentic" || settings().autopilot !== true || !goal || permissionMode() === "plan") return;
+		if (autopilotTurns >= MAX_AUTOPILOT_TURNS) return;
+		autopilotTurns++;
+		return {
+			entries: [
+				...(event.entries ?? []),
+				{
+					type: "custom_message",
+					customType: "crust-autopilot",
+					content: `Autopilot: the goal is not marked met yet: ${goal}\nKeep working toward it. When it is fully met, call goal_done. If you are blocked or need a decision from the user, say so in one line and stop.`,
+					display: false,
+				},
+			],
+			continue: true,
+		};
 	});
 
 	pi.registerTool({

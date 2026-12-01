@@ -358,6 +358,47 @@ impl ChatView {
                         .when(selected, |this| this.child(Icon::new(IconName::Check).size(IconSize::Small))),
                 );
             }
+            if current == "agentic" {
+                let on = Settings::get(cx).autopilot;
+                list = list.child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.text.opacity(0.1))).child(
+                    h_flex()
+                        .id("autopilot")
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(10.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            settings::set(cx, "autopilot", json!(!on));
+                            cx.notify();
+                        }))
+                        .child(Icon::new(IconName::Target).size(IconSize::Small).color(if on { Color::Accent } else { Color::Muted }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .gap(px(2.))
+                                .child(Label::new("Autopilot"))
+                                .child(
+                                    Label::new("With a /goal set, pi keeps going until it's met")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                ),
+                        )
+                        .child(
+                            // A small switch.
+                            div()
+                                .w(px(30.))
+                                .h(px(18.))
+                                .p(px(2.))
+                                .rounded_full()
+                                .flex()
+                                .when(on, |this| this.justify_end())
+                                .bg(if on { colors.text_accent } else { colors.text.opacity(0.16) })
+                                .child(div().size(px(14.)).rounded_full().bg(colors.editor_background)),
+                        ),
+                );
+            }
             list
         });
 
@@ -389,6 +430,7 @@ impl ChatView {
         let done = self.tasks.iter().filter(|task| task.status == "completed").count();
         let all_done = !self.tasks.is_empty() && done == self.tasks.len();
         let open = self.tasks_open;
+        let autopilot = Settings::get(cx).autopilot && Settings::get(cx).pi_experience == "agentic";
         let mut pinned = v_flex().w_full().gap(px(6.));
         // A slim banner: the goal pi keeps working toward.
         if !self.goal.is_empty() {
@@ -406,6 +448,15 @@ impl ChatView {
                     .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(Color::Accent))
                     .child(Label::new("Goal").size(LabelSize::Small).color(Color::Accent))
                     .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small).truncate()))
+                    .when(autopilot, |this| {
+                        this.child(
+                            div()
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .bg(colors.text_accent.opacity(0.16))
+                                .child(Label::new("Autopilot").size(LabelSize::XSmall).color(Color::Accent)),
+                        )
+                    })
                     .child(
                         Button::new("clear-goal", "Clear goal")
                             .size(ButtonSize::Compact)

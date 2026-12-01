@@ -50,6 +50,8 @@ const DEFAULT_FILE: &str = r#"// Crust settings.
   // What Crust adds to pi: "classic" (pi as it ships), "everyday" (plan
   // mode, /goal and a pinned task list) or "agentic" (everyday plus subagents).
   "pi_experience": "classic",
+  // Agentic pi with a goal set: keep going on its own until the goal is met.
+  "autopilot": false,
 
   // How much of a run the chat shows: "everything", "balanced" or "essentials".
   "verbosity": "balanced",
@@ -75,6 +77,8 @@ pub struct Settings {
     pub buffer_font_size: f32,
     /// "classic", "everyday" or "agentic": what the agent plugin adds to pi.
     pub pi_experience: String,
+    /// Agentic pi keeps going until the goal is met.
+    pub autopilot: bool,
     /// "everything", "balanced" or "essentials": how much of a run the chat shows.
     pub verbosity: String,
     /// "full", "auto", "edits", "ask" or "plan": when pi asks before a tool runs.
@@ -101,6 +105,7 @@ impl Default for Settings {
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
             pi_experience: "classic".into(),
+            autopilot: false,
             verbosity: "balanced".into(),
             permission_mode: "full".into(),
             auto_model: String::new(),
@@ -148,6 +153,7 @@ impl Settings {
             buffer_font_family: text("buffer_font_family", defaults.buffer_font_family),
             buffer_font_size: size("buffer_font_size", defaults.buffer_font_size),
             pi_experience: choice(value, "pi_experience", &["classic", "everyday", "agentic"], defaults.pi_experience),
+            autopilot: value["autopilot"].as_bool().unwrap_or(defaults.autopilot),
             verbosity: choice(value, "verbosity", &["everything", "balanced", "essentials"], defaults.verbosity),
             permission_mode: choice(value, "permission_mode", &["full", "auto", "edits", "ask", "plan"], defaults.permission_mode),
             auto_model: value["auto_model"].as_str().unwrap_or_default().trim().to_string(),
@@ -677,6 +683,8 @@ mod tests {
         assert_eq!(parse(&worktree).unwrap().new_chat_environment, "worktree");
         let unknown = set_top_level_value(&with_bom, "new_chat_environment", &json!("cloud"));
         assert_eq!(parse(&unknown).unwrap().new_chat_environment, "local");
+        let autopilot = set_top_level_value(&with_bom, "autopilot", &json!(true));
+        assert!(parse(&autopilot).unwrap().autopilot);
     }
 
     #[test]
