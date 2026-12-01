@@ -270,6 +270,8 @@ pub enum ChatEvent {
     NeedsInput(String),
     /// `/new`: start a new session in the same project.
     NewSession,
+    /// `/btw <question>`: ask it in a copy of this session, in a new tab.
+    SideChat(String),
     /// A session link in a tool call was clicked; `workspace` is a project
     /// in the sidebar.
     OpenSession { workspace: PathBuf, file: PathBuf },
@@ -434,6 +436,8 @@ pub struct ChatView {
     /// `set_model` was sent and not answered yet.
     switching_model: bool,
     forking: Option<Forking>,
+    /// A side chat's question, asked once its copy of the session is made.
+    side_question: Option<String>,
     /// The session switched to a fork; the sidebar should reload its list.
     forked: bool,
     /// Built-in commands plus pi's (`get_commands`).
@@ -621,6 +625,7 @@ impl ChatView {
             connection: Connection::Failed(String::new()),
             loading_history: false,
             forking: None,
+            side_question: None,
             forked: false,
             slash_commands: slash::builtin(),
             slash_highlight: 0,
@@ -1847,6 +1852,14 @@ impl ChatView {
             }
             "model" => self.toggle_model_picker(&ToggleModelPicker, window, cx),
             "new" => cx.emit(ChatEvent::NewSession),
+            "btw" if arguments.is_empty() => {
+                self.push_notice(Tone::Info, "Usage: /btw <question>".to_string())
+            }
+            "btw" if self.session_file.is_none() => self.push_notice(
+                Tone::Info,
+                "Send a message first, then ask on the side.".to_string(),
+            ),
+            "btw" => cx.emit(ChatEvent::SideChat(arguments.to_string())),
             "name" if arguments.is_empty() => {
                 self.push_notice(Tone::Info, "Usage: /name <new session name>".to_string())
             }
@@ -2264,6 +2277,7 @@ impl ChatView {
             return;
         };
         if data["cancelled"].as_bool() == Some(true) {
+            self.side_question = None;
             self.push_notice(
                 Tone::Warning,
                 "An extension cancelled the fork.".to_string(),
@@ -2278,7 +2292,31 @@ impl ChatView {
                 composer.clear(cx);
             }
         });
+        let side_question = self.side_question.take();
+        if let Some(question) = &side_question {
+            // Named before the reload, so its get_state already reports the name.
+            let name = format!("btw: {}", sessions::one_line(question, 40));
+            self.rename(&name);
+            self.session_name = Some(name);
+        }
         self.reload_transcript(cx);
+        if let Some(question) = side_question {
+            self.send_message(&question, cx);
+        }
+    }
+
+    /// Turns this freshly opened copy of a session into a side chat: pi
+    /// clones the session (the original file is left alone), then `question`
+    /// is asked in the clone.
+    pub fn start_side_chat(&mut self, question: String, cx: &mut Context<Self>) {
+        self.forking = Some(Forking::Switching { edit: false });
+        self.side_question = Some(question);
+        if let Err(error) = self.send(json!({ "type": "clone" })) {
+            self.forking = None;
+            self.side_question = None;
+            self.push_notice(Tone::Error, error);
+        }
+        cx.notify();
     }
 
     fn toggle_thought(&mut self, row: usize, thought: usize, cx: &mut Context<Self>) {

@@ -1801,6 +1801,15 @@ impl HubView {
                 let (workspace, file) = (workspace.clone(), file.clone());
                 self.open_session(&workspace, file, cx);
             }
+            ChatEvent::SideChat(question) => {
+                // A second pi on the same file clones it; the main chat is untouched.
+                let workspace = chat.read(cx).workspace().to_path_buf();
+                let file = chat.read(cx).session_file().map(Path::to_path_buf);
+                if let Some(view) = self.start_chat_with(&workspace, file, true, cx) {
+                    let question = question.clone();
+                    view.update(cx, |side, cx| side.start_side_chat(question, cx));
+                }
+            }
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);

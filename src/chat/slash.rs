@@ -72,6 +72,12 @@ pub(super) fn builtin() -> Vec<SlashCommand> {
             None,
         ),
         command("clone", "Copy this session into a new one", None, None),
+        command(
+            "btw",
+            "Ask a side question in a new tab; this chat stays as it is",
+            Some("<question>"),
+            None,
+        ),
         command("model", "Switch the model", None, Some("⌘⇧M")),
         command("new", "Start a new session", None, Some("⌘N")),
         command("name", "Rename this session", Some("<name>"), None),
