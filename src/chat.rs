@@ -12,6 +12,7 @@ mod plugin_prompt;
 mod plugin_view;
 mod remote;
 mod slash;
+mod stash;
 mod tree;
 mod usage;
 
@@ -77,6 +78,7 @@ actions!(
         CyclePermission,
         FindInChat,
         FindClose,
+        StashDraft,
     ]
 );
 
@@ -121,6 +123,11 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new("escape", FindClose, Some(find::FIND_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-s"),
+            StashDraft,
+            Some(KEY_CONTEXT),
+        ),
         KeyBinding::new("escape", DismissModelPicker, Some(MODEL_PICKER_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-t"),
@@ -435,6 +442,9 @@ pub struct ChatView {
     mention_scroll: ScrollHandle,
     _mention_task: Task<()>,
     find: Option<find::FindBar>,
+    // shortcut: read from disk when the chat opens and when its menu opens, so the button may lag a stash made in another chat until then.
+    stash: Vec<stash::StashEntry>,
+    stash_open: bool,
     compacting: bool,
     tree: Option<TreeView>,
     /// The full output of one tool call (the row's log button).
@@ -603,6 +613,8 @@ impl ChatView {
             mention_scroll: ScrollHandle::new(),
             _mention_task: Task::ready(()),
             find: None,
+            stash: stash::load(),
+            stash_open: false,
             compacting: false,
             tree: None,
             log_viewer: None,
@@ -3559,6 +3571,7 @@ impl ChatView {
                                     // context, permissions and model by the send button.
                                     .child(self.render_attach_button(cx))
                                     .children(self.render_voice_button(cx))
+                                    .children(self.render_stash_button(cx))
                                     .child(div().flex_1())
                                     .child(self.render_permission_chip(cx))
                                     .child(self.render_model_chip(cx))
@@ -3705,6 +3718,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::slash_complete))
             .on_action(cx.listener(Self::slash_dismiss))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::stash_draft))
             .on_action(cx.listener(Self::history_up))
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
