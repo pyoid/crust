@@ -21,6 +21,12 @@ pub(super) struct TerminalTabs {
     active: usize,
 }
 
+impl TerminalTabs {
+    pub(super) fn newest(&self) -> Option<&Entity<TerminalView>> {
+        self.tabs.last().map(|(view, _)| view)
+    }
+}
+
 impl HubView {
     fn terminal_workspace(&self, cx: &Context<Self>) -> Option<PathBuf> {
         Some(self.active_chat.as_ref()?.read(cx).workspace().to_path_buf())
@@ -61,7 +67,7 @@ impl HubView {
         self.add_terminal(&workspace, window, cx);
     }
 
-    fn add_terminal(&mut self, workspace: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_terminal(&mut self, workspace: &Path, window: &mut Window, cx: &mut Context<Self>) {
         match TerminalView::new(workspace, cx) {
             Ok(view) => {
                 let path = workspace.to_path_buf();

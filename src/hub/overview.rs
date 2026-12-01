@@ -92,7 +92,8 @@ impl HubView {
                                     h_flex()
                                         .flex_wrap()
                                         .gap(px(8.))
-                                        .child(self.render_open_in_button(cx)),
+                                        .child(self.render_open_in_button(cx))
+                                        .child(self.render_run_button(cx)),
                                 )
                                 .into_any_element(),
                         ),

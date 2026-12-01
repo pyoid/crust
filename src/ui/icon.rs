@@ -122,6 +122,7 @@ icons! {
     PanelRight => "panel_right",
     Pencil => "pencil",
     Pin => "pin",
+    Play => "play",
     Plus => "plus",
     Refresh => "refresh",
     Restore => "restore",

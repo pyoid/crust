@@ -75,6 +75,7 @@ mod home;
 mod open_in;
 mod overview;
 mod palette;
+mod scripts;
 mod search;
 mod shortcuts;
 
@@ -420,6 +421,9 @@ pub struct HubView {
     shortcuts_focus: FocusHandle,
     /// The Overview's "Open in" menu, where it opens.
     open_in_menu: Option<Point<Pixels>>,
+    /// Scripts of a project, read when the Run menu or the palette opens.
+    scripts: Option<(PathBuf, Vec<scripts::Script>)>,
+    run_menu: Option<Point<Pixels>>,
     /// The search page replaces the main area.
     search_open: bool,
     /// A session opened from search: scroll to this line once it is shown.
@@ -619,6 +623,8 @@ impl HubView {
             shortcuts_scroll: gpui::ScrollHandle::new(),
             shortcuts_focus: cx.focus_handle(),
             open_in_menu: None,
+            scripts: None,
+            run_menu: None,
             overview_folded: Default::default(),
             overview_customize: false,
             overview_scroll: gpui::ScrollHandle::new(),
@@ -5405,6 +5411,7 @@ impl Render for HubView {
             .children(self.render_palette(window, cx))
             .children(self.render_shortcuts(window, cx))
             .children(self.open_in_menu.map(|position| self.render_open_in_menu(position, cx)))
+            .children(self.run_menu.map(|position| self.render_run_menu(position, cx)))
             .children(
                 self.session_menu
                     .as_ref()

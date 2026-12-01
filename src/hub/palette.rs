@@ -48,6 +48,7 @@ enum Target {
     NewTerminal,
     ExternalTerminal,
     Shortcuts,
+    RunScript(String),
 }
 
 #[derive(Clone)]
@@ -69,6 +70,7 @@ fn matches(query: &str, item: &Item) -> bool {
 impl HubView {
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_none() {
+            self.refresh_scripts(cx);
             let input = cx.new(|cx| TextInput::single_line("Search sessions, settings, themes, actions…", cx));
             let subscription = cx.observe(&input, |this, _, cx| {
                 if let Some(palette) = &mut this.palette {
@@ -122,6 +124,15 @@ impl HubView {
             items.push(action(IconName::Terminal, "Toggle terminal", "Show or hide the terminal below the chat", Some("⌘J"), Target::ToggleTerminal));
             items.push(action(IconName::Terminal, "New terminal", "Another shell in this project", Some("⌃⇧`"), Target::NewTerminal));
             items.push(action(IconName::Terminal, "Open external terminal", "This project in your own terminal app", None, Target::ExternalTerminal));
+            // Once you type ("run"), so the empty list stays short.
+            items.extend(self.active_scripts(cx).iter().filter(|_| !query.is_empty()).map(|script| Item {
+                section: "Run",
+                icon: IconName::Play,
+                label: format!("Run {}", script.name).into(),
+                detail: script.command.clone().into(),
+                keys: None,
+                target: Target::RunScript(script.command.clone()),
+            }));
         }
         // Settings choices show once you type, so the empty list stays short.
         let settings_choices = !query.is_empty();
@@ -191,7 +202,7 @@ impl HubView {
 
         let mut found: Vec<Item> = items.into_iter().filter(|item| matches(query, item)).take(MAX_RESULTS).collect();
         // One heading per section, in a fixed order (the sort is stable).
-        const ORDER: [&str; 7] = ["Actions", "Sessions", "Workspaces", "Pi experience", "Verbosity", "Permissions", "Themes"];
+        const ORDER: [&str; 8] = ["Actions", "Run", "Sessions", "Workspaces", "Pi experience", "Verbosity", "Permissions", "Themes"];
         found.sort_by_key(|item| ORDER.iter().position(|section| *section == item.section).unwrap_or(ORDER.len()));
         if !query.is_empty() {
             found.push(Item {
@@ -253,6 +264,7 @@ impl HubView {
                 }
             }
             Target::Shortcuts => self.toggle_shortcuts(window, cx),
+            Target::RunScript(command) => self.run_script(&command, window, cx),
             Target::Verbosity(value) => settings::set(cx, "verbosity", json!(value)),
             Target::SetExperience(value) => settings::set(cx, "pi_experience", json!(value)),
             Target::Permission(value) => settings::set(cx, "permission_mode", json!(value)),
