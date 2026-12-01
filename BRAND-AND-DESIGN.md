@@ -163,8 +163,8 @@ words, never colour alone.
 |---|---|
 | 6 | Rows inside menus and lists, small chips, inline code |
 | 8 | Buttons, inputs, tooltips, code blocks |
-| 12 | Cards, menus, popovers, the palette, dialogs |
-| 16 | Pinned task card, the onboarding choice cards |
+| 12 | Cards (plan, tasks, subagents, queue), user messages, menus, popovers, the palette, dialogs |
+| 16 | The onboarding choice cards |
 | 24 | The composer: the app's front door |
 | full | Pills (model chip, permission chip, send button, search) |
 
@@ -198,7 +198,7 @@ Two weights: **400** and **600**.
 ┌──────────────── title bar 48 ────────────────────────────────┐
 │ ▢  Chat title            ( Search      Ctrl K )      ▢ ─ ▢ ✕ │
 ├──────────┬──────────────────────────────────────┬────────────┤
-│ sidebar  │ content (max 820 wide, centred)      │ right panel│
+│ sidebar  │ content (max 760 wide, centred)      │ right panel│
 │ 280      │                                      │ 320        │
 │ base     │ surface, rounded top-left 8          │ surface    │
 └──────────┴──────────────────────────────────────┴────────────┘
@@ -231,7 +231,9 @@ Two weights: **400** and **600**.
   send because both answer "can I keep going?".
 - All chips are 32 high, full radius, 12 horizontal padding, 8 apart.
 - Text inset 20 from the left edge so the caret never meets the curve.
-- Send is a 32 circle. Gold when there's something to send.
+- Send is a 32 circle. Gold when there's something to send. While pi works
+  and the box is empty it becomes stop: a `text`-coloured circle with a
+  square.
 
 ### Popovers (model picker, context and usage, permissions, menus)
 
@@ -294,13 +296,25 @@ row's ⋯ replaces its time on hover and also opens on right-click.
 
 Reading comfort matters more than density.
 
-- Paragraphs: 8 apart. Lists: 4 between items, 8 around the list.
-- **Headings bind to what follows**: 16 above, 4 below. A heading must sit
-  closer to its content than to the content before it.
-- Code blocks: 8 above and below, radius 8, `raised` fill, no border.
+- One centred reading column, 760 wide, shared by the transcript and the
+  composer.
+- Paragraphs: 12 apart. Lists: 6 between items, muted bullets in an 18 slot.
+- **Headings bind to what follows**: 600 weight, 1.43 / 1.21 / 1.07 of the
+  body; 24 above and 8 below (h1, h2), 16 and 4 (h3 and smaller).
+- Code blocks: radius 8, hairline border, a 32 header bar with the language
+  and a copy button.
 - Tables: hairline grid, 8 × 6 cell padding, header in 600.
-- User messages: a fit-to-text bubble on the right, `raised` fill, radius 20.
-- Tool calls: one quiet line each, the output in a soft card when opened.
+- User messages: a fit-to-text bubble on the right, `raised` fill, hairline
+  border, radius 12. Turns are 28 apart.
+- **Work log**: tool calls and thinking are 28-high lines that stack with no
+  gap: a 16 icon slot (red when failed), a muted verb ("Read", "Ran",
+  "Edited") and the target in mono, then duration, status glyph and chevron.
+  The whole line opens its details in a soft card indented to the label;
+  edits show their diff, failures a faint red card. Thinking is one line,
+  "Thought for 12 s", with the latest thought's title as a preview.
+- Inline cards (plan, subagents, goal, tasks, queue): `raised` fill, hairline
+  border, radius 12, a header with a 14 icon and a `label` title in
+  `text-muted`.
 
 ---
 
