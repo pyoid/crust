@@ -1040,6 +1040,8 @@ fn run(directory: &Path, program: &str, arguments: &[&str]) -> Result<String, Gi
         .current_dir(directory)
         .args(arguments)
         .stdin(Stdio::null())
+        // No console to answer a credential prompt in: fail instead of hanging.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|error| GitError::Spawn(format!("could not run {program}: {error}")))?;
     if !output.status.success() {
