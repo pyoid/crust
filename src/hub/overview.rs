@@ -73,7 +73,7 @@ impl HubView {
                     let diff = self.diff_panel.read(cx);
                     let branch = diff.branch().is_some().then(|| diff.branch_picker());
                     (
-                        Some(Label::new(name).color(Color::Muted).into_any_element()),
+                        Some(Label::new(name).size(LabelSize::Small).color(Color::Muted).into_any_element()),
                         Some(
                             v_flex()
                                 .gap(px(10.))
@@ -111,7 +111,7 @@ impl HubView {
                             Some(
                                 h_flex()
                                     .gap(px(8.))
-                                    .child(Label::new(format!("{:.0}%", fraction * 100.)).color(Color::Muted))
+                                    .child(Label::new(format!("{:.0}%", fraction * 100.)).size(LabelSize::Small).color(Color::Muted))
                                     .child(bar(fraction, Some(40.)))
                                     .into_any_element(),
                             ),
@@ -135,19 +135,19 @@ impl HubView {
                             ),
                         )
                     }
-                    None => (Some(Label::new("Not measured yet").color(Color::Muted).into_any_element()), None),
+                    None => (Some(Label::new("Not measured yet").size(LabelSize::Small).color(Color::Muted).into_any_element()), None),
                 },
                 "usage" => {
                     let limits = chat_ref.limits_view();
                     if limits.is_empty() {
                         (
-                            Some(Label::new("None reported").color(Color::Muted).into_any_element()),
+                            Some(Label::new("None reported").size(LabelSize::Small).color(Color::Muted).into_any_element()),
                             None,
                         )
                     } else {
                         let highest = limits.iter().map(|limit| limit.percent).fold(0., f32::max);
                         (
-                            Some(Label::new(format!("{highest:.0}%")).color(Color::Muted).into_any_element()),
+                            Some(Label::new(format!("{highest:.0}%")).size(LabelSize::Small).color(Color::Muted).into_any_element()),
                             Some(
                                 v_flex()
                                     .gap(px(12.))
@@ -173,11 +173,11 @@ impl HubView {
                 "tasks" => {
                     let tasks = chat_ref.tasks_view();
                     if tasks.is_empty() {
-                        (Some(Label::new("None").color(Color::Muted).into_any_element()), None)
+                        (Some(Label::new("None").size(LabelSize::Small).color(Color::Muted).into_any_element()), None)
                     } else {
                         let done = tasks.iter().filter(|(_, status)| status == "completed").count();
                         (
-                            Some(Label::new(format!("{done} of {}", tasks.len())).color(Color::Muted).into_any_element()),
+                            Some(Label::new(format!("{done} of {}", tasks.len())).size(LabelSize::Small).color(Color::Muted).into_any_element()),
                             Some(
                                 v_flex()
                                     .gap(px(6.))
@@ -206,7 +206,7 @@ impl HubView {
                         .map(|files| files.iter().map(|f| (f.path.clone(), f.additions, f.deletions)).collect())
                         .unwrap_or_default();
                     if files.is_empty() {
-                        (Some(Label::new("None").color(Color::Muted).into_any_element()), None)
+                        (Some(Label::new("None").size(LabelSize::Small).color(Color::Muted).into_any_element()), None)
                     } else {
                         let added: usize = files.iter().map(|f| f.1).sum();
                         let removed: usize = files.iter().map(|f| f.2).sum();
@@ -214,8 +214,8 @@ impl HubView {
                             Some(
                                 h_flex()
                                     .gap(px(6.))
-                                    .child(Label::new(format!("+{added}")).color(Color::Success))
-                                    .child(Label::new(format!("−{removed}")).color(Color::Error))
+                                    .child(Label::new(format!("+{added}")).size(LabelSize::Small).color(Color::Success))
+                                    .child(Label::new(format!("−{removed}")).size(LabelSize::Small).color(Color::Error))
                                     .into_any_element(),
                             ),
                             Some(
@@ -256,7 +256,7 @@ impl HubView {
                 .child(
                     h_flex()
                         .id(gpui::ElementId::Name(format!("overview-{key}").into()))
-                        .h(px(44.))
+                        .h(px(40.))
                         .px(px(16.))
                         .gap(px(6.))
                         .when(has_body, |this| {
@@ -269,7 +269,7 @@ impl HubView {
                                     cx.notify();
                                 }))
                         })
-                        .child(div().text_size(px(15.)).child(section_title(&key)))
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(section_title(&key)))
                         .when(has_body, |this| {
                             this.child(
                                 Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
@@ -304,8 +304,8 @@ impl HubView {
                         this.overview_customize = !this.overview_customize;
                         cx.notify();
                     }))
-                    .child(Icon::new(IconName::Sliders).size(IconSize::Small).color(Color::Muted))
-                    .child(Label::new("Customize").color(Color::Muted)),
+                    .child(Icon::new(IconName::Sliders).size(IconSize::XSmall).color(Color::Muted))
+                    .child(Label::new("Customize").size(LabelSize::Small).color(Color::Muted)),
             )
             .when(self.overview_customize, |this| {
                 this.children(PANEL_SECTIONS.iter().map(|section| {

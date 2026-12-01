@@ -567,20 +567,8 @@ impl FilesPanel {
         .into_any_element()
     }
 
-    fn render_message(&self, text: String) -> AnyElement {
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .px(px(24.))
-            .child(
-                div().text_center().child(
-                    Label::new(text)
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                ),
-            )
-            .into_any_element()
+    fn render_message(&self, icon: IconName, text: String, cx: &gpui::App) -> AnyElement {
+        crate::ui::empty_state(icon, text, &cx.theme().colors).into_any_element()
     }
 }
 
@@ -588,9 +576,9 @@ impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let content = if self.workspace.is_none() {
-            self.render_message("Open a session to see its project's files.".into())
+            self.render_message(IconName::Folder, "Open a session to see its project's files.".into(), cx)
         } else if let Some(error) = &self.error {
-            self.render_message(format!("Could not read the folder: {error}"))
+            self.render_message(IconName::Warning, format!("Could not read the folder: {error}"), cx)
         } else if self.rows.is_empty() && self.refreshing {
             h_flex()
                 .flex_1()
@@ -598,7 +586,7 @@ impl Render for FilesPanel {
                 .child(Spinner::new().size(IconSize::Small).color(Color::Muted))
                 .into_any_element()
         } else if self.rows.is_empty() {
-            self.render_message("This folder is empty.".into())
+            self.render_message(IconName::FolderOpen, "This folder is empty.".into(), cx)
         } else {
             uniform_list(
                 "file-tree",

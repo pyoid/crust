@@ -44,6 +44,27 @@ pub mod prelude {
     pub use gpui::prelude::*;
 }
 
+/// A panel's empty state: an icon on a soft tile and one muted line, centred.
+pub fn empty_state(icon: IconName, message: impl Into<gpui::SharedString>, colors: &ThemeColors) -> Div {
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(gpui::px(12.))
+        .px(gpui::px(24.))
+        .child(
+            div()
+                .size(gpui::px(40.))
+                .rounded(gpui::px(12.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(colors.text.opacity(0.06))
+                .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted)),
+        )
+        .child(div().text_center().child(Label::new(message).size(LabelSize::Small).color(Color::Muted)))
+}
+
 /// Menus, popovers, the palette and dialogs float on this: a step lighter
 /// than raised surfaces in dark themes (plus a shadow), and no outline.
 pub fn overlay_background(colors: &ThemeColors) -> gpui::Hsla {

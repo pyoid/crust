@@ -664,20 +664,8 @@ impl DiffPanel {
         cx.notify();
     }
 
-    fn render_message(&self, message: String) -> AnyElement {
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .px(px(24.))
-            .child(
-                div().text_center().child(
-                    Label::new(message)
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                ),
-            )
-            .into_any_element()
+    fn render_message(&self, icon: IconName, message: String, cx: &gpui::App) -> AnyElement {
+        crate::ui::empty_state(icon, message, &cx.theme().colors).into_any_element()
     }
 
     fn render_file(&self, file: &FileDiff, root: &Path, cx: &mut Context<Self>) -> AnyElement {
@@ -877,7 +865,7 @@ impl Render for DiffPanel {
         let colors = cx.theme().colors.clone();
         let content = match &self.state {
             State::NoProject => {
-                self.render_message("Open a session to see its project's changes.".into())
+                self.render_message(IconName::Diff, "Open a session to see its project's changes.".into(), cx)
             }
             State::Loading => h_flex()
                 .flex_1()
@@ -887,16 +875,18 @@ impl Render for DiffPanel {
                 .child(LoadingLabel::new("Reading git diff…").size(LabelSize::Small))
                 .into_any_element(),
             State::NotARepository => {
-                self.render_message("This project is not a git repository.".into())
+                self.render_message(IconName::GitBranch, "This project is not a git repository.".into(), cx)
             }
-            State::Failed(error) => self.render_message(format!("git diff failed: {error}")),
+            State::Failed(error) => self.render_message(IconName::Warning, format!("git diff failed: {error}"), cx),
             State::Loaded(changes) if changes.files.is_empty() => self.render_message(
+                IconName::Check,
                 if self.since_last_turn {
                     "No changes since your last message."
                 } else {
                     "No changes against HEAD."
                 }
                 .into(),
+                cx,
             ),
             State::Loaded(changes) => {
                 let root = changes.root.clone();

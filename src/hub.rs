@@ -2292,10 +2292,10 @@ impl HubView {
                         h_flex()
                             .id(ElementId::Name(format!("dock-tab:{kind:?}").into()))
                             .flex_none()
-                            .h(px(24.))
-                            .px(px(6.))
-                            .gap(px(5.))
-                            .rounded(px(4.))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .gap(px(6.))
+                            .rounded(px(6.))
                             .cursor_pointer()
                             .when(selected, |this| this.bg(colors.ghost_element_selected))
                             .hover(|style| style.bg(colors.ghost_element_hover))
@@ -2308,7 +2308,7 @@ impl HubView {
                                     this.open_panel_menu(kind, event.position, cx);
                                 }),
                             )
-                            .child(Icon::new(kind.icon()).size(IconSize::Small).color(
+                            .child(Icon::new(kind.icon()).size(IconSize::XSmall).color(
                                 if selected {
                                     Color::Default
                                 } else {
@@ -2316,19 +2316,14 @@ impl HubView {
                                 },
                             ))
                             .when(selected, |this| {
-                                this.child(
-                                    Label::new(kind.title())
-                                        .size(LabelSize::Small)
-                                        .weight(FontWeight::MEDIUM),
-                                )
+                                this.child(Label::new(kind.title()).size(LabelSize::Small))
                             })
                     }))
                     .into_any_element()
             } else {
                 Label::new(active.map(PanelKind::title).unwrap_or_default())
                     .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .weight(FontWeight::MEDIUM)
+                    .weight(FontWeight::SEMIBOLD)
                     .into_any_element()
             };
         let actions = (active == Some(PanelKind::Sessions)).then(|| {
@@ -2355,10 +2350,13 @@ impl HubView {
                 DockSide::Right => "right-dock-header",
             })
             .flex_none()
-            .h(px(40.))
-            .pl(px(if tabbed { 8. } else { 12. }))
+            .h(px(TAB_BAR_HEIGHT))
+            .pl(px(if tabbed { 6. } else { 16. }))
             .pr(px(8.))
             .gap(px(4.))
+            // Lines up with the session tab bar's rule.
+            .border_b_1()
+            .border_color(colors.border_variant)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
