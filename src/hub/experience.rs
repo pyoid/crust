@@ -14,8 +14,10 @@ struct Experience {
     name: &'static str,
     tagline: &'static str,
     icon: IconName,
-    adds: &'static [&'static str],
-    pros: &'static [&'static str],
+    /// What shows up in the chat with this experience.
+    shows: &'static [&'static str],
+    /// A prompt that plays to its strengths.
+    example: &'static str,
     cons: &'static [&'static str],
 }
 
@@ -25,27 +27,35 @@ const EXPERIENCES: [Experience; 3] = [
         name: "Classic pi",
         tagline: "pi exactly as it ships",
         icon: IconName::Terminal,
-        adds: &["The core loop, nothing added"],
-        pros: &["Smallest prompt, lowest cost", "Fast and predictable", "Nothing between you and the model"],
-        cons: &["No plan mode or task list", "Long jobs are harder to follow"],
+        shows: &["Answers and tool steps, nothing else", "The smallest prompt and lowest cost", "Nothing between you and the model"],
+        example: "Fix the failing test in src/parser.rs",
+        cons: &["No plan card, goal or task list", "Long jobs are harder to follow"],
     },
     Experience {
         value: "everyday",
         name: "Everyday pi",
-        tagline: "Plan, set goals, see progress",
+        tagline: "Plan first, then watch it get done",
         icon: IconName::ListChecks,
-        adds: &["Plan mode, /plan or Shift+Tab", "Standing goals with /goal", "A task list pinned under the chat"],
-        pros: &["See what pi is doing at a glance", "Plan safely before anything changes", "Keeps going until the goal is met"],
+        shows: &[
+            "A Build | Plan switch; a plan card to approve",
+            "A live task list with progress above the chat",
+            "/goal keeps pi on one outcome",
+        ],
+        example: "Plan adding dark mode to settings",
         cons: &["A slightly longer prompt", "A few more tool calls"],
     },
     Experience {
         value: "agentic",
         name: "Agentic pi",
-        tagline: "Everyday, plus subagents",
+        tagline: "Everyday, plus a team of subagents",
         icon: IconName::Users,
-        adds: &["Everything in Everyday", "Subagents that work in parallel", "Fresh context for each subagent"],
-        pros: &["Big tasks finish sooner", "Keeps the main chat's context lean", "Great for research across a codebase"],
-        cons: &["Uses more tokens and money", "Runs extra pi processes", "Less predictable"],
+        shows: &[
+            "Subagent cards working side by side",
+            "Each subagent's session, one click away",
+            "Autopilot: keeps going until the goal is met",
+        ],
+        example: "Use subagents to map the auth, billing and email code",
+        cons: &["Uses more tokens and money", "Runs extra pi processes"],
     },
 ];
 
@@ -112,14 +122,31 @@ impl HubView {
                             .child(
                                 v_flex()
                                     .flex_1()
+                                    .min_w(px(0.))
                                     .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(experience.name))
                                     .child(Label::new(experience.tagline).size(LabelSize::Small).color(Color::Muted)),
                             )
                             .when(selected, |this| this.child(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent))),
                     )
-                    .child(v_flex().gap(px(6.)).children(experience.adds.iter().map(|text| line(IconName::Plus, Color::Accent, text))))
+                    .child(
+                        v_flex()
+                            .gap(px(6.))
+                            .child(Label::new("What you'll see").size(LabelSize::XSmall).color(Color::Muted))
+                            .children(experience.shows.iter().map(|text| line(IconName::Check, Color::Success, text))),
+                    )
+                    .child(
+                        v_flex()
+                            .gap(px(4.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(colors.text.opacity(0.05))
+                            .child(Label::new("Try").size(LabelSize::XSmall).color(Color::Muted))
+                            .child(Label::new(format!("“{}”", experience.example)).size(LabelSize::Small).italic()),
+                    )
+                    // Pushes the trade-offs to the bottom, level across the cards.
+                    .child(div().flex_1())
                     .child(div().h(px(1.)).bg(colors.border_variant))
-                    .child(v_flex().gap(px(6.)).children(experience.pros.iter().map(|text| line(IconName::Check, Color::Success, text))))
                     .child(v_flex().gap(px(6.)).children(experience.cons.iter().map(|text| line(IconName::Dash, Color::Muted, text))))
             }))
             .into_any_element()

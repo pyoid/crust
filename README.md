@@ -62,12 +62,12 @@ Also included are Catppuccin Latte, Frappé and Mocha, Nord, Gruvbox Light, Toky
 
 | | Classic pi | Everyday pi | Agentic pi |
 |---|---|---|---|
-| **What it is** | pi exactly as it ships | Plan, set goals, see progress | Everyday, plus subagents |
-| **Adds** | Nothing | Plan mode (`/plan`, Shift+Tab), standing goals (`/goal`), a task list pinned under the chat | Subagents that work in parallel, each with fresh context |
-| **Good for** | Lowest cost, fastest, most predictable | Seeing what pi is doing at a glance | Big tasks and research across a codebase |
-| **Trade-off** | No plan mode or task list | Slightly longer prompt | More tokens, extra pi processes |
+| **What it is** | pi exactly as it ships | Plan first, then watch it get done | Everyday, plus a team of subagents |
+| **What you'll see** | Answers and tool steps, nothing else | A Build \| Plan switch in the composer; plans arrive as a card with **Implement plan**, **Keep planning**, copy and save to `.crust/plans`; a live task list with progress; a goal banner (`/goal`) | Subagent cards working side by side with status, time, tokens and their last step, each opening its own session; **autopilot** keeps going until the goal is met |
+| **Try** | "Fix the failing test in src/parser.rs" | "Plan adding dark mode to settings" | "Use subagents to map the auth, billing and email code" |
+| **Trade-off** | No plan card, goal or task list | Slightly longer prompt | More tokens, extra pi processes |
 
-Pick it during onboarding, at the top of Settings, from Ctrl+K, or just ask pi to switch. A separate **verbosity** setting decides how much of each run you see: everything, a balanced one line per step, or just the conversation.
+Pick it during onboarding, at the top of Settings, from the experience chip in the composer, from Ctrl+K, or just ask pi to switch. A separate **verbosity** setting decides how much of each run you see: everything, a balanced one line per step, or just the conversation.
 
 ### Permissions
 
