@@ -345,6 +345,7 @@ impl HubView {
                         this.open_providers(&OpenProviders, window, cx)
                     })),
             )
+            .children(self.render_pinned(cx))
             // Section label, muted, with its two actions.
             .child(
                 h_flex()
@@ -364,9 +365,9 @@ impl HubView {
                             .size(ButtonSize::Compact)
                             .toggle_state(showing_hidden)
                             .tooltip(Tooltip::text(if showing_hidden {
-                                "Hide hidden sessions"
+                                "Hide archived sessions"
                             } else {
-                                "Show hidden sessions"
+                                "Show archived sessions"
                             }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if this.show_hidden.is_empty() {

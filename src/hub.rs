@@ -363,6 +363,8 @@ pub struct HubView {
     title_bar_drag_pending: bool,
     /// Hidden from the sidebar by the user (app state, pi's files untouched).
     hidden_sessions: HashSet<PathBuf>,
+    /// Shown in their own group at the top of the sidebar.
+    pinned_sessions: HashSet<PathBuf>,
     /// Chats whose run ended while another chat was on screen.
     unread: HashSet<gpui::EntityId>,
     /// Workspaces whose hidden sessions are shown for now.
@@ -579,6 +581,7 @@ impl HubView {
             focus_active_chat: false,
             title_bar_drag_pending: false,
             hidden_sessions: HashSet::new(),
+            pinned_sessions: HashSet::new(),
             unread: HashSet::new(),
             show_hidden: HashSet::new(),
             session_menu: None,
@@ -635,11 +638,10 @@ impl HubView {
         {
             this.workspaces.push(WorkspaceEntry::new(path, expanded));
         }
-        this.hidden_sessions = this
-            .state_path
-            .as_deref()
-            .map(load_hidden_sessions)
-            .unwrap_or_default();
+        if let Some(path) = this.state_path.as_deref() {
+            this.hidden_sessions = load_session_set(path, "hiddenSessions");
+            this.pinned_sessions = load_session_set(path, "pinnedSessions");
+        }
         if let Some(path) = initial_workspace {
             this.add_workspace(path.clone(), cx);
             this.pending_open = Some((path, None));
@@ -649,7 +651,8 @@ impl HubView {
         let expanded: Vec<PathBuf> = this
             .workspaces
             .iter()
-            .filter(|entry| entry.expanded)
+            // shortcut: pins do not record their project, so any pin loads every project; store it if lists get slow.
+            .filter(|entry| entry.expanded || !this.pinned_sessions.is_empty())
             .map(|entry| entry.path.clone())
             .collect();
         for path in expanded {
@@ -1826,6 +1829,7 @@ impl HubView {
             "docks": self.docks.to_json(),
             "terminalHeight": self.terminal_height,
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
+            "pinnedSessions": self.pinned_sessions.iter().collect::<Vec<_>>(),
             "workspaces": self.workspaces.iter().map(|entry| json!({
                 "path": entry.path,
                 "expanded": entry.expanded,
@@ -2634,7 +2638,10 @@ impl HubView {
 
         let mut rows = Vec::new();
         if entry.expanded {
-            let all = self.session_rows(entry, cx);
+            let (pinned, all): (Vec<SessionRow>, Vec<SessionRow>) = self
+                .session_rows(entry, cx)
+                .into_iter()
+                .partition(|row| row.file.as_ref().is_some_and(|file| self.pinned_sessions.contains(file)));
             let hidden_count = all.iter().filter(|row| row.hidden).count();
             let show_hidden = self.show_hidden.contains(&entry.path);
             for row in all {
@@ -2645,11 +2652,9 @@ impl HubView {
             }
             if hidden_count > 0 {
                 let label = if show_hidden {
-                    "Hide hidden sessions".to_string()
-                } else if hidden_count == 1 {
-                    "1 hidden session".to_string()
+                    "Hide archived".to_string()
                 } else {
-                    format!("{hidden_count} hidden sessions")
+                    format!("{hidden_count} archived")
                 };
                 rows.push(
                     ListItem::new(("show-hidden", index))
@@ -2681,7 +2686,7 @@ impl HubView {
                         .into_any_element(),
                 );
             }
-            if rows.is_empty() {
+            if rows.is_empty() && pinned.is_empty() {
                 let placeholder = match entry.sessions_state {
                     SessionsState::Loaded => h_flex().child(
                         Label::new("No sessions yet")
@@ -2734,6 +2739,42 @@ impl HubView {
             .child(header)
             .children(rows)
             .into_any_element()
+    }
+
+    /// Pinned sessions of every project, above the projects.
+    fn render_pinned(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.pinned_sessions.is_empty() {
+            return None;
+        }
+        let rows: Vec<SessionRow> = self
+            .workspaces
+            .iter()
+            .flat_map(|entry| self.session_rows(entry, cx))
+            .filter(|row| row.file.as_ref().is_some_and(|file| self.pinned_sessions.contains(file)))
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|row| self.render_session_row(SessionRow { hidden: false, ..row }, cx))
+            .collect();
+        Some(
+            v_flex()
+                .child(
+                    div()
+                        .h(px(28.))
+                        .mt(px(14.))
+                        .pl(px(10.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(13.))
+                        .text_color(cx.theme().colors.text_muted)
+                        .child("Pinned"),
+                )
+                .child(div().mx(px(-2.)).children(rows))
+                .into_any_element(),
+        )
     }
 
     /// Session rows of a workspace in sidebar order: open chats that are not
@@ -2999,7 +3040,12 @@ impl HubView {
         match event.keystroke.key.as_str() {
             "escape" => {}
             "r" => self.start_rename(row, window, cx),
-            "h" => {
+            "p" => {
+                if let Some(file) = row.file.clone() {
+                    self.toggle_pinned(file, cx);
+                }
+            }
+            "a" => {
                 if let Some(file) = row.file.clone() {
                     self.toggle_hidden(file, cx);
                 }
@@ -3028,9 +3074,14 @@ impl HubView {
             .file
             .as_ref()
             .is_some_and(|file| self.hidden_sessions.contains(file));
+        let pinned = row
+            .file
+            .as_ref()
+            .is_some_and(|file| self.pinned_sessions.contains(file));
         let key_for = |id: &str| match id {
             "menu-rename" => "R",
-            "menu-hide" => "H",
+            "menu-pin" => "P",
+            "menu-hide" => "A",
             "menu-close" => "C",
             _ => "D",
         };
@@ -3066,18 +3117,26 @@ impl HubView {
             }
         }));
         let has_file = row.file.is_some();
+        let pin = item(
+            "menu-pin",
+            IconName::Pin,
+            if pinned { "Unpin" } else { "Pin" },
+            Color::Default,
+            has_file,
+        )
+        .on_click(cx.listener({
+            let file = row.file.clone();
+            move |this, _, _, cx| {
+                this.session_menu = None;
+                if let Some(file) = &file {
+                    this.toggle_pinned(file.clone(), cx);
+                }
+            }
+        }));
         let hide = item(
             "menu-hide",
-            if hidden {
-                IconName::Eye
-            } else {
-                IconName::EyeOff
-            },
-            if hidden {
-                "Show session"
-            } else {
-                "Hide session"
-            },
+            IconName::Archive,
+            if hidden { "Unarchive" } else { "Archive" },
             Color::Default,
             has_file,
         )
@@ -3133,6 +3192,7 @@ impl HubView {
                         cx.notify();
                     }))
                     .child(rename)
+                    .child(pin)
                     .child(hide)
                     .children(close)
                     .child(div().mx(px(6.)).my(px(6.)).h(px(1.)).bg(colors.text.opacity(0.1)))
@@ -3221,6 +3281,14 @@ impl HubView {
             .ok();
         })
         .detach();
+    }
+
+    fn toggle_pinned(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        if !self.pinned_sessions.remove(&file) {
+            self.pinned_sessions.insert(file);
+        }
+        self.save(cx);
+        cx.notify();
     }
 
     fn toggle_hidden(&mut self, file: PathBuf, cx: &mut Context<Self>) {
@@ -3390,6 +3458,7 @@ impl HubView {
         match platform::move_to_trash(&file) {
             Ok(()) => {
                 self.hidden_sessions.remove(&file);
+                self.pinned_sessions.remove(&file);
                 self.save(cx);
             }
             Err(error) => {
@@ -5415,12 +5484,12 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
         .collect()
 }
 
-fn load_hidden_sessions(path: &Path) -> HashSet<PathBuf> {
+fn load_session_set(path: &Path, key: &str) -> HashSet<PathBuf> {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|state| {
-            state["hiddenSessions"].as_array().map(|paths| {
+            state[key].as_array().map(|paths| {
                 paths
                     .iter()
                     .filter_map(|path| path.as_str().map(PathBuf::from))
