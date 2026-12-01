@@ -2,6 +2,7 @@
 
 mod controls;
 mod dialog;
+mod find;
 mod history;
 mod log_viewer;
 mod mentions;
@@ -74,6 +75,8 @@ actions!(
         ReleasePluginView,
         PromptCancel,
         CyclePermission,
+        FindInChat,
+        FindClose,
     ]
 );
 
@@ -112,6 +115,12 @@ pub fn bind_keys(cx: &mut App) {
             CopySelection,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-f"),
+            FindInChat,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new("escape", FindClose, Some(find::FIND_CONTEXT)),
         KeyBinding::new("escape", DismissModelPicker, Some(MODEL_PICKER_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-t"),
@@ -425,6 +434,7 @@ pub struct ChatView {
     mention_dismissed: Option<SharedString>,
     mention_scroll: ScrollHandle,
     _mention_task: Task<()>,
+    find: Option<find::FindBar>,
     compacting: bool,
     tree: Option<TreeView>,
     /// The full output of one tool call (the row's log button).
@@ -592,6 +602,7 @@ impl ChatView {
             mention_dismissed: None,
             mention_scroll: ScrollHandle::new(),
             _mention_task: Task::ready(()),
+            find: None,
             compacting: false,
             tree: None,
             log_viewer: None,
@@ -3653,6 +3664,7 @@ impl Render for ChatView {
         }
         let tree_overlay = self.tree.as_ref().map(|view| self.render_tree(view, cx));
         let log_overlay = self.render_log_viewer(cx);
+        let find_bar = self.render_find_bar(window, cx);
 
         let key_context = if self.dialog_takes_keys() {
             format!("{KEY_CONTEXT} {}", dialog::DIALOG_CONTEXT)
@@ -3692,6 +3704,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::slash_down))
             .on_action(cx.listener(Self::slash_complete))
             .on_action(cx.listener(Self::slash_dismiss))
+            .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(Self::history_up))
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
@@ -3706,6 +3719,7 @@ impl Render for ChatView {
             .children(self.render_connection_banner(cx))
             .child(body)
             .child(self.render_composer(window, cx))
+            .children(find_bar)
             .children(tree_overlay)
             .children(log_overlay)
     }

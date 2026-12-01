@@ -38,6 +38,7 @@ enum Target {
     Theme(String),
     ToggleDetails,
     SessionTree,
+    FindInChat,
     ReloadSessions,
     Compact,
     Verbosity(&'static str),
@@ -109,6 +110,7 @@ impl HubView {
             action(IconName::Layers, "Pi experience", "Classic, Everyday or Agentic pi, and verbosity", None, Target::Experience),
         ];
         if self.active_chat.is_some() {
+            items.push(action(IconName::Search, "Find in chat", "Search this session's messages", Some("⌘F"), Target::FindInChat));
             items.push(action(IconName::ListTree, "Session tree", "Branches of this session", Some("⌘⇧T"), Target::SessionTree));
             items.push(action(IconName::Eye, "Expand or collapse step details", "Thinking and tool output", Some("⌘⇧E"), Target::ToggleDetails));
             items.push(action(IconName::Compact, "Compact context", "Summarize older messages to free up room", Some("⌘⇧C"), Target::Compact));
@@ -222,6 +224,11 @@ impl HubView {
             Target::SessionTree => {
                 if let Some(chat) = self.active_chat.clone() {
                     chat.update(cx, |chat, cx| chat.toggle_tree(window, cx));
+                }
+            }
+            Target::FindInChat => {
+                if let Some(chat) = self.active_chat.clone() {
+                    chat.update(cx, |chat, cx| chat.open_find(&crate::chat::FindInChat, window, cx));
                 }
             }
             Target::ReloadSessions => self.reload_sessions(&super::ReloadSessions, window, cx),

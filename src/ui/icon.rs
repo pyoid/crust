@@ -90,6 +90,7 @@ icons! {
     Check => "check",
     ChevronDown => "chevron_down",
     ChevronRight => "chevron_right",
+    ChevronUp => "chevron_up",
     Close => "close",
     CloseAll => "close_all",
     Compact => "compact",
