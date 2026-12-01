@@ -142,7 +142,9 @@ impl ChatView {
             .w_full()
             .rounded(px(12.))
             .border_1()
-            .border_color(if latest { colors.text_accent.opacity(0.5) } else { colors.border_variant })
+            // The gold is on "Implement plan"; one accent is enough.
+            .border_color(colors.border_variant)
+            .overflow_hidden()
             .bg(colors.elevated_surface_background)
             .child(
                 h_flex()
@@ -222,7 +224,7 @@ impl ChatView {
                         )
                         .child(
                             Button::new(("plan-keep", index), "Keep planning")
-                                .style(ButtonStyle::Outlined)
+                                .style(ButtonStyle::Filled)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     window.focus(&this.composer.read(cx).focus_handle(cx));
                                 })),
@@ -285,10 +287,13 @@ impl ChatView {
             .w_full()
             .gap(px(8.))
             .child(
+                // Lines up with the work log's lines.
                 h_flex()
+                    .h(px(28.))
+                    .px(px(6.))
                     .gap(px(8.))
-                    .child(Icon::new(IconName::Users).size(IconSize::XSmall).color(Color::Muted))
-                    .child(Label::new("Subagents").size(LabelSize::Small).color(Color::Muted).weight(FontWeight::MEDIUM))
+                    .child(div().w(px(16.)).flex().justify_center().child(Icon::new(IconName::Users).size(IconSize::XSmall).color(Color::Muted)))
+                    .child(Label::new("Subagents").size(LabelSize::Small).color(Color::Muted))
                     .child(
                         Label::new(format!("{done} of {} done", runs.len()))
                             .size(LabelSize::XSmall)
@@ -353,10 +358,10 @@ impl ChatView {
             .id(ElementId::Name(format!("subagent:{index}:{position}").into()))
             .flex_1()
             .min_w(px(0.))
-            .px(px(12.))
+            .px(px(14.))
             .py(px(10.))
             .gap(px(4.))
-            .rounded(px(8.))
+            .rounded(px(12.))
             .border_1()
             .border_color(if state == "running" { colors.text_accent.opacity(0.35) } else { colors.border_variant })
             .bg(colors.elevated_surface_background)

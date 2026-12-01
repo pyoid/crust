@@ -437,16 +437,16 @@ impl ChatView {
             pinned = pinned.child(
                 h_flex()
                     .w_full()
-                    .h(px(32.))
-                    .pl(px(12.))
-                    .pr(px(4.))
+                    .h(px(36.))
+                    .pl(px(14.))
+                    .pr(px(6.))
                     .gap(px(8.))
-                    .rounded(px(8.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(colors.text_accent.opacity(0.3))
-                    .bg(colors.text_accent.opacity(0.08))
+                    .border_color(colors.border_variant)
+                    .bg(colors.elevated_surface_background)
                     .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(Color::Accent))
-                    .child(Label::new("Goal").size(LabelSize::Small).color(Color::Accent))
+                    .child(Label::new("Goal").size(LabelSize::Small).color(Color::Muted))
                     .child(div().flex_1().min_w(px(0.)).child(Label::new(self.goal.clone()).size(LabelSize::Small).truncate()))
                     .when(autopilot, |this| {
                         this.child(
@@ -471,7 +471,7 @@ impl ChatView {
                 .px(px(14.))
                 .py(px(10.))
                 .gap(px(4.))
-                .rounded(px(16.))
+                .rounded(px(12.))
                 .border_1()
                 .border_color(colors.border_variant)
                 .bg(colors.elevated_surface_background)
@@ -553,10 +553,9 @@ impl ChatView {
             let text = crate::sessions::one_line(&crate::attachments::display_text(text), 200);
             h_flex()
                 .h(px(30.))
-                .pl(px(8.))
+                .pl(px(30.))
                 .pr(px(2.))
                 .gap(px(8.))
-                .child(Icon::new(IconName::History).size(IconSize::XSmall).color(Color::Muted))
                 .child(div().flex_1().min_w(px(0.)).child(Label::new(text).size(LabelSize::Small).truncate()))
                 .child(
                     IconButton::new(("queued-steer", index), IconName::Zap)
@@ -609,10 +608,13 @@ impl ChatView {
                 .border_color(colors.border_variant)
                 .bg(colors.elevated_surface_background)
                 .child(
-                    div()
+                    h_flex()
+                        .gap(px(8.))
                         .px(px(8.))
-                        .pt(px(2.))
-                        .child(Label::new(format!("Queued · {}", self.queued.len())).size(LabelSize::XSmall).color(Color::Muted)),
+                        .pt(px(4.))
+                        .pb(px(2.))
+                        .child(Icon::new(IconName::History).size(IconSize::XSmall).color(Color::Muted))
+                        .child(Label::new(format!("Queued · {}", self.queued.len())).size(LabelSize::Small).color(Color::Muted)),
                 )
                 .children(rows)
                 .into_any_element(),

@@ -21,10 +21,10 @@ impl ChatView {
             let active = position == highlighted;
             h_flex()
                 .id(("slash-command", index))
-                .h(px(30.))
+                .h(px(32.))
                 .px(px(10.))
                 .gap(px(8.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .when(active, |this| this.bg(colors.element_active))
                 .hover(|style| style.bg(colors.element_hover))
@@ -69,9 +69,9 @@ impl ChatView {
             .left_0()
             .right_0()
             .bottom_full()
-            .mb(px(6.))
+            .mb(px(8.))
             .occlude()
-            .rounded(px(8.))
+            .rounded(px(12.))
             .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .overflow_hidden()
@@ -81,7 +81,7 @@ impl ChatView {
                     .max_h(px(280.))
                     .overflow_y_scroll()
                     .track_scroll(&self.slash_scroll)
-                    .p(px(4.))
+                    .p(px(6.))
                     .children(rows),
             )
             .child(
