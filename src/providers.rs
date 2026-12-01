@@ -1050,11 +1050,12 @@ impl ProvidersView {
                 v_flex()
                     .flex_1()
                     .min_w(px(0.))
-                    .gap(px(4.))
+                    .gap(px(2.))
+                    // The same page header as Settings: title, then one muted line.
                     .child(
                         div()
-                            .text_size(px(28.))
-                            .line_height(px(36.))
+                            .text_size(px(20.))
+                            .line_height(px(28.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Providers"),
                     )
@@ -1062,6 +1063,7 @@ impl ProvidersView {
                         Label::new(
                             "Sign in with a subscription, add API keys or your own endpoint. This uses pi's own login, so the terminal and the app stay in sync.",
                         )
+                        .size(LabelSize::Small)
                         .color(Color::Muted),
                     ),
             )
