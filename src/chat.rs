@@ -3814,12 +3814,11 @@ impl ChatView {
                             .w_full()
                             // Matches the home composer: the big rounded front door.
                             .rounded(px(24.))
-                            .shadow_md()
+                            .shadow_sm()
                             .border_1()
-                            // A raised input on the content layer; focus takes the focus colour.
-                            // Focus brightens the edge a little; no accent ring.
+                            // A hairline edge; focus brightens it a little, no accent ring.
                             .border_color(if focused {
-                                colors.text.opacity(0.16)
+                                colors.text.opacity(0.1)
                             } else {
                                 colors.border_variant
                             })
