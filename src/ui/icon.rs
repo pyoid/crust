@@ -86,6 +86,7 @@ icons! {
     ShieldCheck => "shield_check",
     Sun => "sun",
     ArrowUp => "arrow_up",
+    ArrowDown => "arrow_down",
     Archive => "archive",
     Check => "check",
     ChevronDown => "chevron_down",

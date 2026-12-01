@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, HighlightStyle, Hsla, StyledText, Task, Window,
-    div, px,
+    AnyElement, Context, Corner, ElementId, FontWeight, HighlightStyle, Hsla, StyledText, Task, Window,
+    anchored, deferred, div, px,
 };
 
 use crate::branch_picker::{BranchPicker, BranchSwitched};
@@ -134,21 +134,33 @@ enum GitAction {
     /// Writes a commit message with pi into the message box.
     Generate,
     Commit,
+    CommitPush,
+    CommitPushPr,
     Push,
     PullRequest,
+    Pull,
 }
 
 impl GitAction {
     fn commits(self) -> bool {
-        matches!(self, Self::Commit)
+        matches!(self, Self::Commit | Self::CommitPush | Self::CommitPushPr)
     }
 
     fn pushes(self) -> bool {
-        matches!(self, Self::Push)
+        matches!(self, Self::CommitPush | Self::CommitPushPr | Self::Push)
     }
 
     fn opens_pull_request(self) -> bool {
-        matches!(self, Self::PullRequest)
+        matches!(self, Self::CommitPushPr | Self::PullRequest)
+    }
+}
+
+/// The commit button's menu, as in T3 Code: committing and then pushing
+/// (and opening a pull request) need a branch to push.
+fn commit_menu(branch: &Branch) -> Vec<(GitAction, &'static str)> {
+    match branch.name {
+        Some(_) => vec![(GitAction::CommitPush, "Commit & push"), (GitAction::CommitPushPr, "Commit, push & create PR")],
+        None => Vec::new(),
     }
 }
 
@@ -222,6 +234,8 @@ pub struct DiffPanel {
     git_running: Option<GitAction>,
     git_result: Option<(String, Color)>,
     _git_task: Task<()>,
+    /// The commit button's menu is open.
+    actions_open: bool,
     /// The checkpoint taken before the active session's latest prompt.
     last_turn: Option<String>,
     /// Show only what changed since `last_turn`.
@@ -248,6 +262,7 @@ impl DiffPanel {
             git_running: None,
             git_result: None,
             _git_task: Task::ready(()),
+            actions_open: false,
             last_turn: None,
             since_last_turn: false,
         }
@@ -306,6 +321,7 @@ impl DiffPanel {
         let message = self.commit_message.read(cx).text().trim().to_string();
         self.git_running = Some(action);
         self.git_result = None;
+        self.actions_open = false;
         let work = cx.background_spawn(async move {
             if action == GitAction::Generate {
                 return generate_commit_message(&root);
@@ -343,6 +359,10 @@ impl DiffPanel {
                     failed(&done, error)
                 })?;
                 done.push("opened the pull request form in your browser");
+            }
+            if action == GitAction::Pull {
+                git(&root, &["pull", "--ff-only", "--quiet"]).map_err(GitError::message)?;
+                done.push("Pulled");
             }
             let summary = done.join(", ");
             let mut letters = summary.chars();
@@ -399,6 +419,16 @@ impl DiffPanel {
                     .children(sync.map(|sync| {
                         Label::new(sync).size(LabelSize::XSmall).color(Color::Muted)
                     }))
+                    .when(branch.upstream && branch.behind > 0, |this| {
+                        this.child(
+                            Button::new("git-pull", "Pull")
+                                .icon(IconName::ArrowDown)
+                                .loading(running == Some(GitAction::Pull))
+                                .disabled(running.is_some_and(|action| action != GitAction::Pull))
+                                .tooltip(Tooltip::text("Pull the new commits (fast-forward only)"))
+                                .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Pull, cx))),
+                        )
+                    })
                     .when(can_push, |this| {
                         this.child(
                             Button::new("git-push", "Push")
@@ -412,7 +442,7 @@ impl DiffPanel {
                                 .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Push, cx))),
                         )
                     })
-                    .when(branch.upstream && !has_changes && branch.ahead == 0, |this| {
+                    .when(branch.upstream && !has_changes && branch.ahead == 0 && branch.behind == 0, |this| {
                         this.child(
                             IconButton::new("git-pr", IconName::GitPullRequest)
                                 .size(ButtonSize::Compact)
@@ -428,6 +458,39 @@ impl DiffPanel {
             .when(has_changes, |this| {
                 let committing = running.is_some_and(GitAction::commits);
                 let busy = running.is_some();
+                let menu = self.actions_open.then(|| {
+                    let items = commit_menu(branch).into_iter().map(|(action, label)| {
+                        h_flex()
+                            .id(label)
+                            .h(px(30.))
+                            .px(px(8.))
+                            .gap(px(8.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.element_hover))
+                            .child(
+                                Icon::new(if action.opens_pull_request() { IconName::GitPullRequest } else { IconName::ArrowUp })
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                            .child(Label::new(label).size(LabelSize::Small))
+                            .on_click(cx.listener(move |this, _, _, cx| this.run_git_action(action, cx)))
+                    });
+                    v_flex()
+                        .id("git-actions-menu")
+                        .w(px(220.))
+                        .p(px(6.))
+                        .gap(px(2.))
+                        .rounded(px(12.))
+                        .bg(crate::ui::overlay_background(&colors))
+                        .shadow_lg()
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.actions_open = false;
+                            cx.notify();
+                        }))
+                        .children(items)
+                });
                 this.child(
                     h_flex()
                         .items_start()
@@ -459,13 +522,51 @@ impl DiffPanel {
                                     ),
                                 ),
                         )
+                        // A split button, as in T3 Code: commit, or open the push and PR choices.
                         .child(
-                            Button::new("git-commit", "Commit")
-                                .style(ButtonStyle::Tinted(TintColor::Accent))
-                                .loading(committing)
-                                .disabled(busy && !committing)
-                                .tooltip(Tooltip::text("Stage every change and commit. With no message, pi writes one."))
-                                .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Commit, cx))),
+                            h_flex()
+                                .flex_none()
+                                .gap(px(1.))
+                                .child(
+                                    Button::new("git-commit", "Commit")
+                                        .style(ButtonStyle::Tinted(TintColor::Accent))
+                                        .loading(committing)
+                                        .disabled(busy && !committing)
+                                        .tooltip(Tooltip::text("Stage every change and commit. With no message, pi writes one."))
+                                        .on_click(cx.listener(|this, _, _, cx| this.run_git_action(GitAction::Commit, cx))),
+                                )
+                                .when(!commit_menu(branch).is_empty(), |this| {
+                                    this.child(
+                                        div()
+                                            .relative()
+                                            .child(
+                                                IconButton::new("git-actions", IconName::ChevronDown)
+                                                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                                                    .icon_size(IconSize::XSmall)
+                                                    .disabled(busy)
+                                                    .when(!self.actions_open, |this| {
+                                                        this.tooltip(Tooltip::text("Commit and push, or open a pull request"))
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.actions_open = !this.actions_open;
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .when_some(menu, |this, menu| {
+                                                this.child(
+                                                    div().absolute().top_0().right_0().child(
+                                                        deferred(
+                                                            anchored()
+                                                                .anchor(Corner::BottomRight)
+                                                                .snap_to_window_with_margin(px(8.))
+                                                                .child(div().pb(px(6.)).child(menu)),
+                                                        )
+                                                        .with_priority(1),
+                                                    ),
+                                                )
+                                            }),
+                                    )
+                                }),
                         ),
                 )
             })
@@ -1152,6 +1253,15 @@ mod tests {
         assert_eq!(clean_commit_message("\"fix: typo\""), "fix: typo");
         assert_eq!(clean_commit_message("`chore: bump`"), "chore: bump");
         assert_eq!(clean_commit_message("```text\n```"), "");
+    }
+
+    #[test]
+    fn push_choices_need_a_branch() {
+        let branch = Branch { name: Some("main".into()), ..Branch::default() };
+        let actions: Vec<_> = commit_menu(&branch).into_iter().map(|(action, _)| action).collect();
+        assert_eq!(actions, [GitAction::CommitPush, GitAction::CommitPushPr]);
+        assert!(actions.iter().all(|action| action.commits() && action.pushes()));
+        assert!(commit_menu(&Branch::default()).is_empty());
     }
 
     #[test]
