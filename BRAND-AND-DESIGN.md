@@ -208,9 +208,9 @@ Two weights: **400** and **600**.
   Windows shell model. The right panel sits on the content layer.
 - **Title bar**: panel toggle, chat title or "Crust", centred search, update
   pill when there is one, right-panel toggle, window controls. Nothing else.
-- **Sidebar**: New chat, Search, Providers; Workspaces; footer with Help,
-  More, Settings. "More" holds everything that used to live in the title
-  bar's ⋯ menu.
+- **Sidebar**: New chat, Search, Providers; Pinned; Workspaces; a one-row
+  footer with Settings, then Help and More as icons. "More" holds everything
+  that used to live in the title bar's ⋯ menu.
 
 ---
 
@@ -238,7 +238,7 @@ Two weights: **400** and **600**.
 ### Popovers (model picker, context and usage, permissions, menus)
 
 - `overlay` fill, radius 12, shadow, **no border**, padding 6.
-- Rows: 36 high (40 with a description), radius 8, 12 horizontal padding.
+- Rows: 32 high (40 with a description), radius 6, 10 horizontal padding.
 - A popover opens toward the free space and never runs off the window.
 - Section headings are sentence case at `label` size in `text-muted`,
   never ALL CAPS, never raw ids ("Claude Code", not "CLAUDE-BRIDGE").
@@ -277,7 +277,7 @@ panel's ⋯). The default stack:
 
 ### Lists and rows
 
-Sidebar and menu rows are 32 high, radius 8, a soft fill when selected and a
+Sidebar and menu rows are 32 high, radius 6, a soft fill when selected and a
 lighter one on hover. Times and counts sit right-aligned in `text-faint`; a
 row's ⋯ replaces its time on hover and also opens on right-click.
 
