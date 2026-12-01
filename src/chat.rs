@@ -450,6 +450,8 @@ pub struct ChatView {
     side_question: Option<String>,
     /// The session switched to a fork; the sidebar should reload its list.
     forked: bool,
+    /// Runs started so far (`agent_start`), to announce each finished one once.
+    runs: u64,
     /// Built-in commands plus pi's (`get_commands`).
     slash_commands: Vec<slash::SlashCommand>,
     slash_highlight: usize,
@@ -639,6 +641,7 @@ impl ChatView {
             forking: None,
             side_question: None,
             forked: false,
+            runs: 0,
             slash_commands: slash::builtin(),
             slash_highlight: 0,
             slash_dismissed: None,
@@ -963,6 +966,10 @@ impl ChatView {
 
     pub fn session_file(&self) -> Option<&Path> {
         self.session_file.as_deref()
+    }
+
+    pub fn runs(&self) -> u64 {
+        self.runs
     }
 
     /// True from the moment a prompt is sent, so the sidebar reacts immediately.
@@ -1302,6 +1309,7 @@ impl ChatView {
             "response" => self.apply_response(record, cx),
             "agent_start" => {
                 self.running = true;
+                self.runs += 1;
                 self.pending_prompt = false;
             }
             "agent_settled" => {
@@ -2324,7 +2332,9 @@ impl ChatView {
 
     /// Turns this freshly opened copy of a session into a side chat: pi
     /// clones the session (the original file is left alone), then `question`
-    /// is asked in the clone.
+    /// is asked in the clone. Checked with pi 1.7: clone and rename leave the
+    /// original byte for byte; only a session without a thinking level entry
+    /// gets one appended on open, as on any resume.
     pub fn start_side_chat(&mut self, question: String, cx: &mut Context<Self>) {
         self.forking = Some(Forking::Switching { edit: false });
         self.side_question = Some(question);

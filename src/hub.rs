@@ -4,7 +4,7 @@
 //! Every opened session owns its own pi process. Switching between them never
 //! stops work; closing the app closes stdin of each process.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -385,6 +385,8 @@ pub struct HubView {
     pinned_sessions: HashSet<PathBuf>,
     /// Chats whose run ended while another chat was on screen.
     unread: HashSet<gpui::EntityId>,
+    /// The last run of each chat announced as done.
+    notified: HashMap<gpui::EntityId, u64>,
     /// Workspaces whose hidden sessions are shown for now.
     show_hidden: HashSet<PathBuf>,
     session_menu: Option<SessionMenu>,
@@ -610,6 +612,7 @@ impl HubView {
             hidden_sessions: HashSet::new(),
             pinned_sessions: HashSet::new(),
             unread: HashSet::new(),
+            notified: HashMap::new(),
             show_hidden: HashSet::new(),
             session_menu: None,
             app_menu: None,
@@ -1825,12 +1828,16 @@ impl HubView {
                     self.unread.insert(chat.entity_id());
                     cx.notify();
                 }
-            }
-            ChatEvent::Settled => {
-                // Only a real end of a run: the title update also settles, mid-run.
-                if !self.window_active && !chat.read(cx).is_running() {
+                // Once per run: pi can settle again (title update) before the next run starts.
+                let run = chat.read(cx).runs();
+                if !self.window_active
+                    && !chat.read(cx).is_running()
+                    && self.notified.insert(chat.entity_id(), run) != Some(run)
+                {
                     crate::platform::notify("pi is done", &chat.read(cx).title());
                 }
+            }
+            ChatEvent::Settled => {
                 // The run is written to disk now; refresh titles and order.
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.load_sessions(&workspace, cx);
