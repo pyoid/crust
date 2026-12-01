@@ -112,6 +112,7 @@ icons! {
     FolderOpen => "folder_open",
     Info => "info",
     Key => "key",
+    Keyboard => "keyboard",
     LoadCircle => "load_circle",
     Maximize => "maximize",
     ListTree => "list_tree",

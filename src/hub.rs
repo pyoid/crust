@@ -61,7 +61,10 @@ actions!(
         ToggleSearchRegex,
         ToggleTerminal,
         NewTerminal,
-        AddTerminalSelection
+        AddTerminalSelection,
+        PreviousTab,
+        NextTab,
+        ShowShortcuts
     ]
 );
 
@@ -71,6 +74,7 @@ mod home;
 mod overview;
 mod palette;
 mod search;
+mod shortcuts;
 
 use home::HomeState;
 
@@ -104,6 +108,14 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new(&crate::keys::binding("cmd-n"), NewChat, Some(KEY_CONTEXT)),
+        // T3 Code's new-thread key.
+        KeyBinding::new(&crate::keys::binding("cmd-shift-o"), NewChat, Some(KEY_CONTEXT)),
+        // GPUI reports the shifted key ({ and }); the plain form covers layouts that don't.
+        KeyBinding::new(&crate::keys::binding("cmd-{"), PreviousTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(&crate::keys::binding("cmd-}"), NextTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(&crate::keys::binding("cmd-shift-["), PreviousTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(&crate::keys::binding("cmd-shift-]"), NextTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(&crate::keys::binding("cmd-/"), ShowShortcuts, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-e"),
@@ -398,6 +410,10 @@ pub struct HubView {
     overview_scroll: gpui::ScrollHandle,
     /// The Ctrl+K palette, while open.
     palette: Option<palette::Palette>,
+    /// The Ctrl+/ shortcut list, while open.
+    shortcuts_open: bool,
+    shortcuts_scroll: gpui::ScrollHandle,
+    shortcuts_focus: FocusHandle,
     /// The search page replaces the main area.
     search_open: bool,
     /// A session opened from search: scroll to this line once it is shown.
@@ -593,6 +609,9 @@ impl HubView {
             settings_page: None,
             search: None,
             palette: None,
+            shortcuts_open: false,
+            shortcuts_scroll: gpui::ScrollHandle::new(),
+            shortcuts_focus: cx.focus_handle(),
             overview_folded: Default::default(),
             overview_customize: false,
             overview_scroll: gpui::ScrollHandle::new(),
@@ -5266,6 +5285,9 @@ impl Render for HubView {
             .on_action(cx.listener(Self::open_session_search))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .capture_key_down(cx.listener(Self::on_session_menu_key))
+            .on_action(cx.listener(Self::previous_tab))
+            .on_action(cx.listener(Self::next_tab))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
             .on_action(cx.listener(Self::toggle_left_dock))
             .on_action(cx.listener(Self::toggle_right_dock))
             .on_action(cx.listener(Self::toggle_files))
@@ -5373,6 +5395,7 @@ impl Render for HubView {
             .children(self.render_home_menu(cx))
             .children(self.render_update_dialog(window, cx))
             .children(self.render_palette(window, cx))
+            .children(self.render_shortcuts(window, cx))
             .children(
                 self.session_menu
                     .as_ref()

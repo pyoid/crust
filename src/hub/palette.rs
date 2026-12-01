@@ -47,6 +47,7 @@ enum Target {
     ToggleTerminal,
     NewTerminal,
     ExternalTerminal,
+    Shortcuts,
 }
 
 #[derive(Clone)]
@@ -111,6 +112,7 @@ impl HubView {
             action(IconName::Settings, "Settings", "Theme, fonts, plugins", Some("⌘,"), Target::Settings),
             action(IconName::Key, "Providers", "Accounts, API keys and usage", None, Target::Providers),
             action(IconName::Layers, "Pi experience", "Classic, Everyday or Agentic pi, and verbosity", None, Target::Experience),
+            action(IconName::Keyboard, "Keyboard shortcuts", "Every shortcut, by area", Some("⌘/"), Target::Shortcuts),
         ];
         if self.active_chat.is_some() {
             items.push(action(IconName::Search, "Find in chat", "Search this session's messages", Some("⌘F"), Target::FindInChat));
@@ -250,6 +252,7 @@ impl HubView {
                     crate::platform::open_terminal(chat.read(cx).workspace());
                 }
             }
+            Target::Shortcuts => self.toggle_shortcuts(window, cx),
             Target::Verbosity(value) => settings::set(cx, "verbosity", json!(value)),
             Target::SetExperience(value) => settings::set(cx, "pi_experience", json!(value)),
             Target::Permission(value) => settings::set(cx, "permission_mode", json!(value)),
