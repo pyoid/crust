@@ -362,6 +362,8 @@ pub struct HubView {
     renaming_sessions: HashSet<PathBuf>,
     /// ⌘ is held: the tabs show ⌘1…⌘9.
     command_held: bool,
+    /// Runs that end while the window is in the background send a notification.
+    window_active: bool,
     /// The Settings page replaces the main area while open.
     settings_page: Option<SettingsPage>,
     settings_scroll: gpui::ScrollHandle,
@@ -501,7 +503,7 @@ impl HubView {
             }),
         ];
         let docks = state_path.as_deref().map(load_docks).unwrap_or_default();
-        let diff_panel = cx.new(|_| DiffPanel::new());
+        let diff_panel = cx.new(DiffPanel::new);
         let files_panel = cx.new(FilesPanel::new);
         cx.subscribe(
             &files_panel,
@@ -522,7 +524,8 @@ impl HubView {
         .detach();
         // Changes made in an editor show up when coming back to the app.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-            if window.is_window_active() {
+            this.window_active = window.is_window_active();
+            if this.window_active {
                 this.refresh_visible_panels(cx);
             }
         })
@@ -559,6 +562,7 @@ impl HubView {
             renaming: None,
             renaming_sessions: HashSet::new(),
             command_held: false,
+            window_active: true,
             settings_page: None,
             search: None,
             palette: None,
@@ -1664,7 +1668,16 @@ impl HubView {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);
             }
+            ChatEvent::NeedsInput(question) => {
+                if !self.window_active {
+                    crate::platform::notify(&format!("pi needs you · {}", chat.read(cx).title()), question);
+                }
+            }
             ChatEvent::Settled => {
+                // Only a real end of a run: the title update also settles, mid-run.
+                if !self.window_active && !chat.read(cx).is_running() {
+                    crate::platform::notify("pi is done", &chat.read(cx).title());
+                }
                 // The run is written to disk now; refresh titles and order.
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.load_sessions(&workspace, cx);

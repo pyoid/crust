@@ -252,10 +252,13 @@ pub fn open_in_editor(path: &std::path::Path) {
         }
         command.arg(path).spawn().map(drop)
     } else if cfg!(windows) {
-        match on_path("zed.exe") {
-            true => crate::platform::command("zed").arg(path).spawn().map(drop),
+        if on_path("zed.exe") {
+            crate::platform::command("zed").arg(path).spawn().map(drop)
+        } else if let Some(editor) = ["cursor.cmd", "code.cmd"].into_iter().find(|program| on_path(program)) {
+            crate::platform::command("cmd").args(["/C", editor]).arg(path).spawn().map(drop)
+        } else {
             // `start "" <path>` opens it with its associated app.
-            false => crate::platform::command("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop),
+            crate::platform::command("cmd").args(["/C", "start", ""]).arg(path).spawn().map(drop)
         }
     } else {
         // Zed's CLI is `zed`, or `zeditor` in some distributions' packages.
@@ -269,6 +272,73 @@ pub fn open_in_editor(path: &std::path::Path) {
     };
     if let Err(error) = result {
         eprintln!("crust: could not open {}: {error}", path.display());
+    }
+}
+
+/// A system notification. Text goes through arguments or the environment,
+/// never into a script, so a chat title cannot inject anything.
+pub fn notify(title: &str, body: &str) {
+    let result = if cfg!(target_os = "macos") {
+        crate::platform::command("osascript")
+            .args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"])
+            .args([title, body])
+            .spawn()
+            .map(drop)
+    } else if cfg!(windows) {
+        // An unpackaged app gets its own toast name and icon by registering
+        // its app id under HKCU\Software\Classes\AppUserModelId.
+        const SCRIPT: &str = "$k='HKCU:\\Software\\Classes\\AppUserModelId\\pyoid.Crust';\
+            if(!(Test-Path $k)){$null=New-Item $k -Force};\
+            Set-ItemProperty $k DisplayName 'Crust';\
+            Set-ItemProperty $k IconUri $env:CRUST_TOAST_ICON;\
+            $null=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];\
+            $x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(5);\
+            $t=$x.GetElementsByTagName('text');\
+            $null=$t.Item(0).AppendChild($x.CreateTextNode($env:CRUST_TOAST_TITLE));\
+            $null=$t.Item(1).AppendChild($x.CreateTextNode($env:CRUST_TOAST_BODY));\
+            [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('pyoid.Crust').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
+        let icon = crate::sessions::app_data_directory()
+            .map(|directory| directory.join("crust-toast.png"))
+            .filter(|icon| {
+                icon.is_file()
+                    || std::fs::create_dir_all(icon.parent().unwrap_or(icon)).is_ok()
+                        && std::fs::write(icon, include_bytes!("../resources/windows/crust-256.png")).is_ok()
+            })
+            .unwrap_or_default();
+        crate::platform::command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+            .env("CRUST_TOAST_TITLE", title)
+            .env("CRUST_TOAST_BODY", body)
+            .env("CRUST_TOAST_ICON", icon)
+            .spawn()
+            .map(drop)
+    } else {
+        crate::platform::command("notify-send").args(["--app-name=Crust", title, body]).spawn().map(drop)
+    };
+    if let Err(error) = result {
+        eprintln!("crust: could not show a notification: {error}");
+    }
+}
+
+/// Opens a terminal in `folder`: Windows Terminal when installed, else PowerShell.
+pub fn open_terminal(folder: &std::path::Path) {
+    let result = if cfg!(target_os = "macos") {
+        crate::platform::command("open").args(["-a", "Terminal"]).arg(folder).spawn().map(drop)
+    } else if cfg!(windows) {
+        if on_path("wt.exe") {
+            crate::platform::command("wt").arg("-d").arg(folder).spawn().map(drop)
+        } else {
+            crate::platform::command("cmd")
+                .args(["/C", "start", "", "powershell", "-NoExit"])
+                .current_dir(folder)
+                .spawn()
+                .map(drop)
+        }
+    } else {
+        crate::platform::command("x-terminal-emulator").current_dir(folder).spawn().map(drop)
+    };
+    if let Err(error) = result {
+        eprintln!("crust: could not open a terminal in {}: {error}", folder.display());
     }
 }
 

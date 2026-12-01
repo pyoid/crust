@@ -241,6 +241,8 @@ pub enum ChatEvent {
     Changed,
     /// pi finished all automatic work; the session file is up to date.
     Settled,
+    /// pi asks the user something (a permission or an extension dialog).
+    NeedsInput(String),
     /// `/new`: start a new session in the same project.
     NewSession,
     /// A session link in a tool call was clicked; `workspace` is a project

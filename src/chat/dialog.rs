@@ -111,6 +111,7 @@ impl ChatView {
             return true;
         }
 
+        cx.emit(super::ChatEvent::NeedsInput(title.clone()));
         let row = self.push_dialog_row(title, kind.clone(), DialogState::Pending, changed);
         let saved_draft = match (&kind, record["prefill"].as_str()) {
             (DialogKind::Editor, Some(prefill)) if !prefill.is_empty() => {
