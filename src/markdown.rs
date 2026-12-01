@@ -328,7 +328,7 @@ fn heading_level(level: HeadingLevel) -> u8 {
 
 // Spacing from Zed's agent markdown style. Text sizes come from the
 // settings (`agent_font_size`, `buffer_font_*`), with Zed's proportions.
-const PARAGRAPH_SPACING: f32 = 8.;
+const PARAGRAPH_SPACING: f32 = 12.;
 
 /// Renders parsed markdown. `key` must be unique and stable per message: it
 /// identifies text blocks for selection and element ids.
@@ -408,17 +408,19 @@ impl Renderer<'_> {
                 .child(self.text(key.to_string(), inline))
                 .into_any_element(),
             Node::Heading { level, inline } => {
-                // Zed's agent heading sizes: 1.15, 1.1, 1.05, 1, 0.95, 0.875 of the body.
-                let scale = [1.15, 1.1, 1.05, 1., 0.95, 0.875][usize::from(level - 1).min(5)];
-                let size = self.body * scale;
+                // A clear but calm scale; small headings lean on weight, not size.
+                let scale = [1.43, 1.21, 1.07, 1., 1., 0.93][usize::from(level - 1).min(5)];
+                let size = (self.body * scale).round();
                 // Headings bind to what follows: more space above than below
                 // (BRAND-AND-DESIGN.md, chat rhythm).
                 div()
-                    .mt(top(if *level == 1 { 20. } else { 16. }))
-                    .mb(bottom(4.))
+                    // On top of the block above's bottom margin: 24 and 16 in all.
+                    .mt(top(if *level <= 2 { 12. } else { 4. }))
+                    .mb(bottom(if *level <= 2 { 8. } else { 4. }))
                     .child(
                         self.text(key.to_string(), inline)
-                            .text_size(px(size), px(self.body_line.max(size * 1.3))),
+                            .text_size(px(size), px((size * 1.35).round()))
+                            .weight(FontWeight::SEMIBOLD),
                     )
                     .into_any_element()
             }
@@ -430,28 +432,35 @@ impl Renderer<'_> {
                 .border_color(colors.border_variant)
                 .into_any_element(),
             Node::Quote(children) => div()
-                .pl(px(16.))
+                .pl(px(12.))
                 .mb(bottom(PARAGRAPH_SPACING))
-                .border_l_4()
+                .border_l_2()
                 .border_color(colors.border)
+                .text_color(colors.text_muted)
                 .children(self.children(key, children, window))
                 .into_any_element(),
             Node::List { start, items } => div()
-                .pl(px(10.))
+                .pl(px(4.))
                 .mb(bottom(PARAGRAPH_SPACING))
                 .children(items.iter().enumerate().map(|(index, item)| {
                     let item_key = format!("{key}.{index}");
                     let bullet = match (item.task, start) {
                         (Some(checked), _) => self.checkbox(checked),
                         (None, Some(start)) => div()
+                            .min_w(px(18.))
+                            .text_color(colors.text_muted)
                             .child(format!("{}.", start + index as u64))
                             .into_any_element(),
-                        (None, None) => div().child("•").into_any_element(),
+                        (None, None) => div()
+                            .w(px(18.))
+                            .text_color(colors.text_muted)
+                            .child("•")
+                            .into_any_element(),
                     };
                     h_flex()
                         .items_start()
                         .gap(px(4.))
-                        .mb(px(4.))
+                        .mb(px(6.))
                         .child(bullet)
                         .child(div().flex_1().min_w(px(0.)).children(self.children(
                             &item_key,
@@ -492,10 +501,11 @@ impl Renderer<'_> {
                 })
                 .unwrap_or_default();
         let code = text.to_string();
-        let group = SharedString::from(format!("{key}:code"));
         let mut scroller = div()
             .id(ElementId::Name(format!("{key}:scroll").into()))
             .flex()
+            .px(px(14.))
+            .py(px(10.))
             .overflow_x_scroll()
             .child(
                 SelectableText::new(key.to_string(), text.to_string(), self.selection)
@@ -507,39 +517,42 @@ impl Renderer<'_> {
         // Vertical wheel scrolling must keep moving the transcript.
         scroller.style().restrict_scroll_to_axis = Some(true);
 
-        div()
-            .group(group.clone())
-            .relative()
+        // A header bar names the language and holds the copy button.
+        let header = h_flex()
+            .h(px(32.))
+            .pl(px(14.))
+            .pr(px(4.))
+            .border_b_1()
+            .border_color(colors.border_variant)
+            .child(
+                div().flex_1().child(
+                    Label::new(language.unwrap_or("text").to_lowercase())
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .monospace(),
+                ),
+            )
+            .child(
+                IconButton::new(ElementId::Name(format!("{key}:copy").into()), IconName::Copy)
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::text("Copy code"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
+                    }),
+            );
+        v_flex()
             .w_full()
             // Only bottom spacing: the block above already leaves its gap,
             // so a heading sits right on its code.
-            .mb(if edges.last { px(0.) } else { px(12.) })
-            .px(px(12.))
-            .py(px(10.))
+            .mb(if edges.last { px(0.) } else { px(PARAGRAPH_SPACING) })
             .rounded(px(8.))
+            .border_1()
+            .border_color(colors.border_variant)
             .bg(colors.code_block_background)
+            .overflow_hidden()
+            .child(header)
             .child(scroller)
-            .child(
-                h_flex()
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .bg(colors.elevated_surface_background)
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover(group, |style| style.opacity(1.))
-                    .child(
-                        IconButton::new(
-                            ElementId::Name(format!("{key}:copy").into()),
-                            IconName::Copy,
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text("Copy Code"))
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
-                        }),
-                    ),
-            )
             .into_any_element()
     }
 
@@ -594,8 +607,8 @@ impl Renderer<'_> {
                 FontWeight::NORMAL
             };
             for (column, cell) in row.iter().enumerate() {
-                widths[column] =
-                    widths[column].max(text_width(&cell.text, weight, self.body, window));
+                widths[column] = widths[column]
+                    .max(cell_width(cell, weight, self.body, &self.code_font, window));
             }
         }
         let border = colors.text.opacity(0.14); // a hairline grid, quieter than control borders
@@ -650,26 +663,46 @@ impl Renderer<'_> {
     }
 }
 
-/// Unwrapped width of the widest line of `text` in the body font.
-fn text_width(text: &str, weight: FontWeight, size: f32, window: &mut Window) -> Pixels {
+/// Unwrapped width of a table cell, with its inline code in the code font.
+fn cell_width(
+    cell: &Inline,
+    weight: FontWeight,
+    size: f32,
+    code_font: &SharedString,
+    window: &mut Window,
+) -> Pixels {
+    let text = cell.text.replace('\n', " ");
     let mut font = window.text_style().font();
     font.weight = weight;
-    text.split('\n')
-        .map(|line| {
-            let run = TextRun {
-                len: line.len(),
-                font: font.clone(),
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            window
-                .text_system()
-                .shape_line(SharedString::from(line.to_string()), px(size), &[run], None)
-                .width
+    let mut code = font.clone();
+    code.family = code_font.clone();
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for (range, _) in cell.spans.iter().filter(|(_, style)| style.code) {
+        if range.start > at {
+            runs.push((range.start - at, font.clone()));
+        }
+        runs.push((range.end - range.start, code.clone()));
+        at = range.end;
+    }
+    if text.len() > at {
+        runs.push((text.len() - at, font));
+    }
+    let runs: Vec<TextRun> = runs
+        .into_iter()
+        .map(|(len, font)| TextRun {
+            len,
+            font,
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
         })
-        .fold(px(0.), Pixels::max)
+        .collect();
+    window
+        .text_system()
+        .shape_line(SharedString::from(text), px(size), &runs, None)
+        .width
 }
 
 #[cfg(test)]
