@@ -7,8 +7,8 @@
  *
  * - "pi_experience": "classic" | "everyday" | "agentic"
  *     classic   pi exactly as it ships, nothing added
- *     everyday  + plan mode (/plan), a goal (/goal) and a pinned task list
- *               (the todo_write tool)
+ *     everyday  + plan mode (/plan) that ends in a plan card (propose_plan),
+ *               a goal (/goal) and a pinned task list (todo_write)
  *     agentic   + subagents (the subagent tool) on top of everyday
  * - "permission_mode": "full" | "auto" | "edits" | "ask" | "plan"
  *     full   pi's default, every tool runs
@@ -21,18 +21,30 @@
  * The app shows the goal and task list through `setStatus` keys it reads.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const SETTINGS = process.env.CRUST_SETTINGS;
 const TODOS_KEY = "crust:todos";
 const GOAL_KEY = "crust:goal";
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "todo_write"]);
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "todo_write", "goal_done", "propose_plan"]);
 const EDIT_TOOLS = new Set(["write", "edit"]);
 const MAX_SUBAGENTS = 4;
 
 type Experience = "classic" | "everyday" | "agentic";
 type PermissionMode = "full" | "auto" | "edits" | "ask" | "plan";
 type Todo = { content: string; status: "pending" | "in_progress" | "completed" };
+/** One subagent run, as the app draws it (`details.subagents` of the subagent tool). */
+type Run = {
+	name: string;
+	brief: string;
+	status: "running" | "done" | "failed";
+	startedAt: number;
+	endedAt?: number;
+	tokens: number;
+	lastTool: string;
+	sessionFile?: string;
+};
 
 /** JSON with comments and trailing commas, as the app writes it. */
 export function parseJsonc(text: string): any {
@@ -162,7 +174,9 @@ export default function (pi: any) {
 		const rules: string[] = options.promptGuidelines ?? (options.promptGuidelines = []);
 		if (permissionMode() === "plan") {
 			rules.push(
-				"Plan mode is on: you can read and search but not change files or run commands that change anything. Investigate, then reply with a short numbered plan and ask the user to switch plan mode off to carry it out.",
+				mode === "classic"
+					? "Plan mode is on: you can read and search but not change files or run commands that change anything. Investigate, then reply with a short numbered plan and ask the user to switch plan mode off to carry it out."
+					: "Plan mode is on: you can read and search but not change files or run commands that change anything. Investigate, then call propose_plan once with a short title and the full plan in markdown (numbered steps, the files to touch, how to check it works). The app shows it as a card with an Implement button, so end your turn right after it, without repeating the plan.",
 			);
 		}
 		if (mode === "classic") return;
@@ -225,9 +239,16 @@ export default function (pi: any) {
 	}
 
 	// ---- Plan mode and goal, from everyday up.
+	const classicOnly = (what: string, ctx: any) => {
+		if (experience() !== "classic") return false;
+		if (ctx.hasUI) ctx.ui.notify(`${what} comes with Everyday and Agentic pi. Switch with the experience chip under the composer.`, "info");
+		return true;
+	};
+
 	pi.registerCommand("plan", {
 		description: "Toggle plan mode: read and plan, change nothing",
 		handler: async (_args: string, ctx: any) => {
+			if (classicOnly("Plan mode", ctx)) return;
 			const on = permissionMode() !== "plan";
 			if (on) modeBeforePlan = permissionMode();
 			setSetting("permission_mode", on ? "plan" : modeBeforePlan);
@@ -239,6 +260,7 @@ export default function (pi: any) {
 		description: "Set a standing goal pi keeps working toward (/goal clear to remove it)",
 		handler: async (args: string, ctx: any) => {
 			const text = args.trim();
+			if (text !== "clear" && classicOnly("/goal", ctx)) return;
 			if (!text) {
 				if (ctx.hasUI) ctx.ui.notify(goal ? `Goal: ${goal}` : "No goal set. Use /goal followed by what you want done.", "info");
 				return;
@@ -259,6 +281,29 @@ export default function (pi: any) {
 			setGoal("", ctx);
 			if (ctx.hasUI) ctx.ui.notify(`Goal met: ${was}`, "info");
 			return { content: [{ type: "text", text: `Goal cleared. ${params?.summary ?? ""}` }], details: {} };
+		},
+	});
+
+	// Like Claude Code's exit_plan_mode: the app draws the plan as a card to approve.
+	pi.registerTool({
+		name: "propose_plan",
+		label: "Plan",
+		description: "Show the user your finished plan as a card with Implement and Keep planning buttons. Call it once, when planning is done.",
+		promptSnippet: "propose_plan: hand the user a finished plan to approve",
+		parameters: {
+			type: "object",
+			required: ["plan"],
+			properties: {
+				title: { type: "string", description: "Short title, like 'Add dark mode'" },
+				plan: { type: "string", description: "The full plan in markdown" },
+			},
+		},
+		async execute(_id: string, params: any) {
+			const plan = { title: String(params?.title ?? "").trim() || "Plan", markdown: String(params?.plan ?? "") };
+			return {
+				content: [{ type: "text", text: "The plan is shown to the user with Implement and Keep planning buttons. End your turn now." }],
+				details: { plan },
+			};
 		},
 	});
 
@@ -325,19 +370,33 @@ export default function (pi: any) {
 		},
 		async execute(_id: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: any) {
 			const tasks = (params?.tasks ?? []).slice(0, MAX_SUBAGENTS);
-			const status = tasks.map((task: any, index: number) => `${task.name ?? `Subagent ${index + 1}`}: working`);
-			const update = () => onUpdate?.({ content: [{ type: "text", text: status.join("\n") }], details: {} });
+			const runs: Run[] = tasks.map((task: any, index: number) => ({
+				name: String(task.name ?? `Subagent ${index + 1}`),
+				brief: String(task.brief ?? ""),
+				status: "running",
+				startedAt: Date.now(),
+				tokens: 0,
+				lastTool: "",
+			}));
+			// The app draws `subagents` as live cards and opens `sessionLinks`.
+			const details = () => ({
+				subagents: runs,
+				piGpui: { sessionLinks: runs.filter((run) => run.sessionFile).map((run) => ({ file: run.sessionFile, label: run.name })) },
+			});
+			const text = () => runs.map((run) => `${run.name}: ${run.status === "running" ? "working" : run.status}`).join("\n");
+			const update = () => onUpdate?.({ content: [{ type: "text", text: text() }], details: details() });
 			update();
 			const results = await Promise.all(
 				tasks.map(async (task: any, index: number) => {
-					const label = task.name ?? `Subagent ${index + 1}`;
-					const output = await runSubagent(task.brief, Boolean(task.read_only), ctx, signal);
-					status[index] = `${label}: ${output.ok ? "done" : "failed"}`;
+					const run = runs[index];
+					const output = await runSubagent(run, Boolean(task.read_only), ctx, signal, update);
+					run.status = output.ok ? "done" : "failed";
+					run.endedAt = Date.now();
 					update();
-					return `## ${label}\n${output.text}`;
+					return `## ${run.name}\n${output.text}`;
 				}),
 			);
-			return { content: [{ type: "text", text: results.join("\n\n") }], details: {} };
+			return { content: [{ type: "text", text: results.join("\n\n") }], details: details() };
 		},
 	});
 
@@ -347,8 +406,9 @@ export default function (pi: any) {
 		const everyday = ["todo_write", "goal_done"];
 		const agentic = ["subagent"];
 		const active = new Set<string>(pi.getActiveTools?.() ?? []);
-		for (const name of [...everyday, ...agentic]) active.delete(name);
+		for (const name of [...everyday, ...agentic, "propose_plan"]) active.delete(name);
 		if (mode !== "classic") for (const name of everyday) active.add(name);
+		if (mode !== "classic" && permissionMode() === "plan") active.add("propose_plan");
 		if (mode === "agentic") for (const name of agentic) active.add(name);
 		pi.setActiveTools?.([...active]);
 	};
@@ -356,13 +416,25 @@ export default function (pi: any) {
 	pi.on("before_agent_start", syncTools);
 }
 
-function runSubagent(brief: string, readOnly: boolean, ctx: any, signal?: AbortSignal): Promise<{ ok: boolean; text: string }> {
+/** Runs one subagent as its own saved pi session next to this one, so the app can open it. */
+function runSubagent(run: Run, readOnly: boolean, ctx: any, signal: AbortSignal | undefined, onProgress: () => void): Promise<{ ok: boolean; text: string }> {
 	return new Promise((resolve) => {
 		const script = process.argv[1];
-		const args = ["--mode", "json", "-p", "--no-session"];
+		const sessionDir: string | undefined = ctx.sessionManager?.getSessionDir?.();
+		const args = ["--mode", "json", "-p", "--name", `Subagent: ${run.name}`];
+		if (sessionDir) args.push("--session-dir", sessionDir);
+		else args.push("--no-session");
 		if (ctx.model) args.push("--model", `${ctx.model.provider}/${ctx.model.id}`);
 		if (readOnly) args.push("--tools", "read,grep,find,ls");
-		args.push(`Task: ${brief}`);
+		args.push(`Task: ${run.brief}`);
+		let sessionId = "";
+		const findSession = () => {
+			if (run.sessionFile || !sessionDir || !sessionId) return;
+			try {
+				const name = readdirSync(sessionDir).find((file) => file.endsWith(`_${sessionId}.jsonl`));
+				if (name) run.sessionFile = join(sessionDir, name);
+			} catch {}
+		};
 		const [command, argv] = script && existsSync(script) ? [process.execPath, [script, ...args]] : ["pi", args];
 		let last = "";
 		let buffer = "";
@@ -381,14 +453,23 @@ function runSubagent(brief: string, readOnly: boolean, ctx: any, signal?: AbortS
 			for (const line of lines) {
 				try {
 					const event = JSON.parse(line);
-					if (event.type === "message_end" && event.message?.role === "assistant") {
+					if (event.type === "session") sessionId = String(event.id ?? "");
+					else if (event.type === "tool_execution_start") {
+						run.lastTool = `${event.toolName ?? "tool"} ${describeCall(event.toolName ?? "", event.args)}`.slice(0, 160);
+						findSession();
+						onProgress();
+					} else if (event.type === "message_end" && event.message?.role === "assistant") {
 						const text = (event.message.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n");
 						if (text) last = text;
+						run.tokens += Number(event.message.usage?.totalTokens ?? 0);
+						findSession();
+						onProgress();
 					}
 				} catch {}
 			}
 		});
 		proc.on("close", (code) => {
+			findSession();
 			signal?.removeEventListener("abort", abort);
 			resolve({ ok: code === 0, text: last || (code === 0 ? "(no output)" : `Exited with code ${code}`) });
 		});

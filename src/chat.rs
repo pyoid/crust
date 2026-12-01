@@ -1,5 +1,6 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
+mod agent;
 mod checkpoints;
 mod controls;
 mod dialog;
@@ -360,6 +361,8 @@ enum Row {
         log: ToolLog,
         /// Other pi sessions this call points to (see `session_links`).
         links: Vec<LinkSpec>,
+        /// The result's `details`, for tools drawn as cards (plans, subagents).
+        details: Value,
     },
     Notice {
         tone: Tone,
@@ -463,6 +466,8 @@ pub struct ChatView {
     layout_key: LayoutKey,
     /// The permission menu under its chip is open.
     permission_menu: bool,
+    /// The permission mode Build goes back to when plan mode ends.
+    mode_before_plan: String,
     /// The agent plugin's task list and goal, pinned above the composer.
     tasks: Vec<controls::Task>,
     goal: String,
@@ -631,6 +636,7 @@ impl ChatView {
             usage_extra: None,
             layout_key: layout_key(cx),
             permission_menu: false,
+            mode_before_plan: "full".to_string(),
             tasks: Vec::new(),
             goal: String::new(),
             tasks_open: true,
@@ -1091,7 +1097,9 @@ impl ChatView {
         }
 
         let message = message.to_string();
-        self.send_message(&message, cx);
+        if self.send_message(&message, cx) {
+            self.composer.update(cx, |composer, cx| composer.clear(cx));
+        }
     }
 
     /// Sends a prompt typed somewhere else (the home composer), after
@@ -1114,7 +1122,8 @@ impl ChatView {
         self.send_message(message, cx);
     }
 
-    fn send_message(&mut self, message: &str, cx: &mut Context<Self>) {
+    /// Sends a prompt and shows it; false when pi could not take it.
+    fn send_message(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
         // The model you last sent with is the one home starts new chats on.
         if let Some(model) = &self.model {
             let key = format!("{}/{}", model.provider, model.id);
@@ -1129,7 +1138,7 @@ impl ChatView {
         }
 
         let previous_len = self.rows.len();
-        match self.send(command) {
+        let sent = match self.send(command) {
             Ok(_) => {
                 self.rows.push(Row::User {
                     at: Some(now_ms()),
@@ -1142,17 +1151,19 @@ impl ChatView {
                 });
                 self.pending_prompt = true;
                 self.take_checkpoint(self.rows.len() - 1, cx);
-                self.composer.update(cx, |composer, cx| composer.clear(cx));
                 // Sending is an explicit "show me the latest": re-enter follow mode.
                 self.list_state.reset(self.rows.len());
                 cx.emit(ChatEvent::Changed);
+                true
             }
             Err(error) => {
                 self.push_notice(Tone::Error, error);
                 self.sync_list(previous_len, Vec::new());
+                false
             }
-        }
+        };
         cx.notify();
+        sent
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1287,6 +1298,7 @@ impl ChatView {
                         &record["args"],
                         &Value::Null,
                     ),
+                    details: Value::Null,
                 });
                 if let Some(call_id) = record["toolCallId"].as_str() {
                     self.tool_rows
@@ -1321,6 +1333,7 @@ impl ChatView {
                         images,
                         log,
                         links,
+                        details,
                         ..
                     }) = self.rows.get_mut(index)
                 {
@@ -1330,6 +1343,9 @@ impl ChatView {
                         if !links.contains(&link) {
                             links.push(link);
                         }
+                    }
+                    if !result["details"].is_null() {
+                        *details = result["details"].clone();
                     }
                     let text = content_text(result);
                     // Live output shows its newest lines; a finished bash
@@ -2650,12 +2666,14 @@ impl ChatView {
         let default_open = details_expanded(cx) || verbosity == "everything";
         // The task list is pinned above the composer; its calls would only repeat it.
         let pinned_tool = matches!(row, Row::Tool { name, status, .. } if name == "todo_write" && *status != ToolStatus::Failed);
-        if pinned_tool || (essentials && matches!(row, Row::Tool { status, .. } if *status != ToolStatus::Failed)) {
+        let card_tool = matches!(row, Row::Tool { name, .. } if name == "propose_plan" || name == "subagent");
+        if pinned_tool || (essentials && !card_tool && matches!(row, Row::Tool { status, .. } if *status != ToolStatus::Failed)) {
             return div().into_any_element();
         }
         let key = |part: &str| SharedString::from(format!("{index}:{part}"));
+        let agent_card = if card_tool { self.render_agent_card(index, window, cx) } else { None };
 
-        let content = match row {
+        let content = if let Some(card) = agent_card { card } else { match row {
             Row::User {
                 text,
                 steering,
@@ -2770,6 +2788,7 @@ impl ChatView {
                 view,
                 log,
                 links,
+                ..
             } => {
                 let session_links = self.render_session_links(index, links, cx);
                 let plugin_view = view
@@ -3027,7 +3046,7 @@ impl ChatView {
                     )
                     .into_any_element()
             }
-        };
+        } };
 
         let forkable = !matches!(
             row,
@@ -3453,6 +3472,7 @@ impl ChatView {
         };
         let has_text = !self.composer.read(cx).text().trim().is_empty();
 
+        let subagents_pill = self.render_subagents_pill(cx);
         // Fixed height, so the list does not jump when activity appears.
         let activity_line = h_flex()
             .h(px(22.))
@@ -3462,7 +3482,7 @@ impl ChatView {
                     .child(LoadingLabel::new(activity).size(LabelSize::Small))
             })
             .when(self.running, |this| {
-                this.child(div().flex_1()).child(
+                this.child(div().flex_1()).children(subagents_pill).child(
                     h_flex()
                         .gap(px(4.))
                         .child(
@@ -3939,6 +3959,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         expanded: None,
                         view: None,
                         log: ToolLog::default(),
+                        details: Value::Null,
                     });
                     if let Some(id) = block["id"].as_str() {
                         tool_rows.insert(id.to_string(), rows.len() - 1);
@@ -3957,9 +3978,11 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         images,
                         log,
                         links,
+                        details,
                         ..
                     }) = rows.get_mut(index)
                 {
+                    *details = message["details"].clone();
                     for link in
                         session_links::collect(link_rules, name, &Value::Null, &message["details"])
                     {
@@ -4005,6 +4028,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
+                    details: Value::Null,
                 })
             }
             "compactionSummary" => rows.push(Row::Summary {

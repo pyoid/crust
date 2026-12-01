@@ -55,8 +55,25 @@ impl ChatView {
         let modes = available_modes(cx);
         let index = modes.iter().position(|(value, ..)| *value == current).unwrap_or(0);
         let next = modes[(index + 1) % modes.len()].0;
-        settings::set(cx, "permission_mode", json!(next));
+        self.set_permission_mode(next, cx);
+    }
+
+    fn set_permission_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        let current = Settings::get(cx).permission_mode.clone();
+        if mode == "plan" && current != "plan" {
+            self.mode_before_plan = current;
+        }
+        settings::set(cx, "permission_mode", json!(mode));
         cx.notify();
+    }
+
+    /// Plan mode on, or back to the mode it was turned on from.
+    pub(super) fn set_plan_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        let in_plan = Settings::get(cx).permission_mode == "plan";
+        if on != in_plan {
+            let mode = if on { "plan".to_string() } else { self.mode_before_plan.clone() };
+            self.set_permission_mode(&mode, cx);
+        }
     }
 
     pub(super) fn render_attach_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -160,9 +177,8 @@ impl ChatView {
                         .when(selected, |this| this.bg(colors.element_active))
                         .hover(|style| style.bg(colors.element_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            settings::set(cx, "permission_mode", json!(value));
                             this.permission_menu = false;
-                            cx.notify();
+                            this.set_permission_mode(value, cx);
                         }))
                         .child(div().pt(px(2.)).child(Icon::new(*icon).size(IconSize::Small)))
                         .child(
