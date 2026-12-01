@@ -2056,12 +2056,8 @@ impl HubView {
             div()
                 .flex_none()
                 .h_full()
-                .px(px(4.))
                 .flex()
                 .items_center()
-                .border_r_1()
-                .border_b_1()
-                .border_color(colors.border_variant)
                 .child(
                     IconButton::new("close-all-tabs", IconName::CloseAll)
                         .size(ButtonSize::Compact)
@@ -2078,14 +2074,14 @@ impl HubView {
                 .flex_none()
                 .w_full()
                 .h(px(TAB_BAR_HEIGHT))
+                .px(px(6.))
+                .gap(px(2.))
                 .bg(colors.editor_background)
                 .border_b_1()
                 .border_color(colors.border_variant)
                 .overflow_x_scroll()
-                .children(close_all)
                 .children(tabs)
-                // Fills the rest of the strip and carries its bottom border.
-                // Dropping a tab here moves it to the end.
+                // Fills the rest of the strip. Dropping a tab here moves it to the end.
                 .child(
                     div()
                         .id("session-tabs-end")
@@ -2096,6 +2092,7 @@ impl HubView {
                         .min_w(px(0.))
                         .h_full(),
                 )
+                .children(close_all)
                 .into_any_element(),
         )
     }
@@ -2213,25 +2210,19 @@ impl HubView {
             .flex_none()
             .relative()
             .max_w(px(220.))
-            .h_full()
-            .pl(px(12.))
+            .h(px(32.))
+            .pl(px(10.))
             .pr(px(4.))
             .gap(px(8.))
+            .rounded(px(8.))
             .cursor_pointer()
-            // Tabs sit on the panel: secondary text at rest; the selected one
-            // in primary semibold over a 3px accent underline (two cues).
+            // Muted text at rest; the selected tab is a raised chip with a
+            // hairline edge and primary text (two cues, no accent needed).
             .map(|this| {
                 if is_active {
-                    this.child(
-                        div()
-                            .absolute()
-                            .left(px(8.))
-                            .right(px(8.))
-                            .bottom_0()
-                            .h(px(3.))
-                            .rounded(px(1.5))
-                            .bg(colors.text_accent),
-                    )
+                    this.bg(colors.elevated_surface_background)
+                        .border_1()
+                        .border_color(colors.border_variant)
                 } else {
                     this.hover(|style| style.bg(colors.ghost_element_hover))
                 }
@@ -2263,12 +2254,12 @@ impl HubView {
             .child(
                 div().min_w(px(0.)).child(
                     Label::new(title)
+                        .size(LabelSize::Small)
                         .color(if is_active {
                             Color::Default
                         } else {
                             Color::Muted
                         })
-                        .when(is_active, |label| label.weight(FontWeight::SEMIBOLD))
                         .truncate(),
                 ),
             )
