@@ -66,6 +66,8 @@ fn package_scripts(text: &str, manager: &str) -> Vec<Script> {
         .as_object()
         .into_iter()
         .flatten()
+        // The name is typed into a shell: a repo must not smuggle `; other command` in.
+        .filter(|(name, _)| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.@/".contains(c)))
         .map(|(name, _)| script(name.as_str(), format!("{manager} run {name}")))
         .collect()
 }
@@ -209,6 +211,7 @@ mod tests {
         let scripts = package_scripts(r#"{"scripts":{"dev":"vite","test":"vitest"}}"#, "pnpm");
         assert_eq!(scripts, [script("dev", "pnpm run dev"), script("test", "pnpm run test")]);
         assert!(package_scripts("{ broken", "npm").is_empty());
+        assert!(package_scripts(r#"{"scripts":{"x; rm -rf ~":"a","a&b":"b","$(id)":"c"}}"#, "npm").is_empty());
         assert!(package_scripts(r#"{"name":"x"}"#, "npm").is_empty());
     }
 
