@@ -198,7 +198,7 @@ impl ChatView {
                     .w(px(760.))
                     .max_w(relative(0.92))
                     .h(relative(0.82))
-                    .rounded(px(8.))
+                    .rounded(px(12.))
                     .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .overflow_hidden()

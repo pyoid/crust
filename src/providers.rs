@@ -949,7 +949,7 @@ impl ProvidersView {
             .w(px(440.))
             .p(px(24.))
             .gap(px(20.))
-            .rounded(px(8.))
+            .rounded(px(12.))
             .bg(crate::ui::overlay_background(&colors))
             .shadow_lg()
             .occlude()

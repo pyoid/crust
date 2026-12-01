@@ -488,8 +488,8 @@ impl FilesPanel {
         let item = |id: &'static str, icon: IconName, label: &'static str| {
             h_flex()
                 .id(id)
-                .h(px(28.))
-                .px(px(8.))
+                .h(px(32.))
+                .px(px(10.))
                 .gap(px(8.))
                 .rounded(px(6.))
                 .cursor_pointer()
@@ -547,9 +547,9 @@ impl FilesPanel {
             anchored().position(menu.position).child(
                 v_flex()
                     .id("file-menu")
-                    .w(px(190.))
-                    .p(px(4.))
-                    .rounded(px(8.))
+                    .w(px(200.))
+                    .p(px(6.))
+                    .rounded(px(12.))
                     .bg(crate::ui::overlay_background(&colors))
                     .shadow_lg()
                     .occlude()

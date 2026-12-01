@@ -1724,7 +1724,7 @@ impl TextInput {
                     .child(
                         div()
                             .mb(px(6.))
-                            .rounded(px(8.))
+                            .rounded(px(12.))
                             .bg(crate::ui::overlay_background(&colors))
                             .shadow_lg()
                             .child(content),
