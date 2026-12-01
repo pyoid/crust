@@ -52,13 +52,13 @@ const THINKING_LEVELS: [(&str, &str); 5] = [
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum OnboardingStep {
     Theme,
+    Connect,
     Experience,
-    Account,
-    Gateways,
+    Projects,
 }
 
 impl OnboardingStep {
-    const ALL: [OnboardingStep; 4] = [Self::Theme, Self::Experience, Self::Account, Self::Gateways];
+    const ALL: [OnboardingStep; 4] = [Self::Theme, Self::Connect, Self::Experience, Self::Projects];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|step| *step == self).unwrap_or(0)
@@ -87,6 +87,11 @@ pub(super) struct HomeState {
     pub(super) onboarding: Option<OnboardingStep>,
     /// Onboarding shows every theme, not just device, light and dark.
     pub(super) more_themes: bool,
+    pub(super) onboarding_scroll: gpui::ScrollHandle,
+    /// Folders found in pi's history for the last onboarding step; `None` while scanning.
+    pub(super) past_projects: Option<Vec<sessions::PastProject>>,
+    pub(super) picked_projects: HashSet<PathBuf>,
+    _scan_task: Task<()>,
     pub(super) focus: bool,
 }
 
@@ -105,6 +110,10 @@ impl HomeState {
             menu_scroll: gpui::ScrollHandle::new(),
             menu: None,
             more_themes: false,
+            onboarding_scroll: gpui::ScrollHandle::new(),
+            past_projects: None,
+            picked_projects: HashSet::new(),
+            _scan_task: Task::ready(()),
             onboarding: onboarding_marker()
                 .is_some_and(|marker| !marker.exists())
                 .then_some(OnboardingStep::Theme),
@@ -175,13 +184,57 @@ impl HubView {
 
     fn go_to_step(&mut self, step: OnboardingStep, cx: &mut Context<Self>) {
         self.home.onboarding = Some(step);
-        let embedded = step == OnboardingStep::Account;
+        self.home.onboarding_scroll.set_offset(point(px(0.), px(0.)));
+        let embedded = step == OnboardingStep::Connect;
         self.providers
             .update(cx, |providers, cx| providers.set_embedded(embedded, cx));
+        if step == OnboardingStep::Projects && self.home.past_projects.is_none() {
+            let scan = cx.background_spawn(async { sessions::past_projects(12) });
+            self.home._scan_task = cx.spawn(async move |this, cx| {
+                let found = scan.await;
+                this.update(cx, |this, cx| {
+                    let month_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+                    let found: Vec<_> = found
+                        .into_iter()
+                        .filter(|project| {
+                            !is_chats_directory(&project.path)
+                                && !this.workspaces.iter().any(|entry| sessions::same_directory(&project.path.to_string_lossy(), &entry.path))
+                        })
+                        .collect();
+                    // Recent ones start ticked; the rest are a click away.
+                    this.home.picked_projects = found
+                        .iter()
+                        .filter(|project| project.modified > month_ago)
+                        .take(5)
+                        .map(|project| project.path.clone())
+                        .collect();
+                    this.home.past_projects = Some(found);
+                    cx.notify();
+                })
+                .ok();
+            });
+        }
         cx.notify();
     }
 
     pub(super) fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
+        // Projects ticked on the last step join the sidebar, most recent first.
+        let picked: Vec<PathBuf> = self
+            .home
+            .past_projects
+            .iter()
+            .flatten()
+            .filter(|project| self.home.picked_projects.contains(&project.path))
+            .map(|project| project.path.clone())
+            .collect();
+        if let Some(first) = picked.first() {
+            self.home.workspace = Some(first.canonicalize().map(sessions::plain_path).unwrap_or_else(|_| first.clone()));
+        }
+        for path in picked {
+            self.add_workspace(path, cx);
+        }
+        self.home.picked_projects.clear();
+        self.save(cx);
         self.home.onboarding = None;
         self.providers
             .update(cx, |providers, cx| providers.set_embedded(false, cx));
@@ -805,9 +858,9 @@ impl HubView {
         let index = step.index();
         const STEPS: [(&str, &str); 4] = [
             ("Pick a look", "Light, dark or yours"),
+            ("Connect pi", "Find pi, then sign in"),
             ("Pick your pi", "How much Crust adds"),
-            ("Connect an account", "Sign in or add a key"),
-            ("Talk from anywhere", "Optional gateways"),
+            ("Bring your projects", "Straight from pi's history"),
         ];
 
         let step_list = v_flex().gap(px(4.)).children(STEPS.iter().enumerate().map(|(position, (name, hint))| {
@@ -874,10 +927,11 @@ impl HubView {
 
         let (heading, subheading): (&str, &str) = match step {
             OnboardingStep::Theme => ("Make it yours", "Pick how Crust looks. Following your device is a safe bet, or pick a favourite."),
+            OnboardingStep::Connect => ("Connect pi", "Crust runs the pi on this computer. Sign in with a subscription or paste an API key; pi keeps it, so the terminal gets it too."),
             OnboardingStep::Experience => ("Pick your pi", "How much Crust adds to pi. Switch any time, even just by asking pi."),
-            OnboardingStep::Account => ("Connect an account", "Sign in with a subscription or paste an API key. pi keeps it, so the terminal gets it too."),
-            OnboardingStep::Gateways => ("Talk to pi from anywhere", "Optional. Message pi from Telegram, Discord or Slack. Only people you allow get an answer."),
+            OnboardingStep::Projects => ("Bring in your projects", "Folders you have already worked in with pi, found in its session history. Pick the ones to keep in the sidebar."),
         };
+        let pi_ready = matches!(self.installation, InstallationState::Ready(_));
 
         let body: AnyElement = match step {
             OnboardingStep::Theme => {
@@ -928,35 +982,37 @@ impl HubView {
                         .child(self.render_verbosity_picker(cx)),
                 )
                 .into_any_element(),
-            OnboardingStep::Account => div()
-                .w_full()
-                .flex_1()
-                .min_h(px(0.))
-                .flex()
-                .child(AnyView::from(self.providers.clone()))
-                .into_any_element(),
-            OnboardingStep::Gateways => v_flex()
-                .gap(px(16.))
-                .child(self.render_gateway_cards(cx))
-                .child(
-                    h_flex().child(
-                        Button::new("onboarding-gateways-setup", "Set up gateways in Settings")
-                            .style(ButtonStyle::Subtle)
-                            .icon(IconName::Settings)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.finish_onboarding(cx);
-                                this.open_settings(&super::OpenSettings, window, cx);
-                            })),
-                    ),
-                )
-                .into_any_element(),
+            OnboardingStep::Connect => match &self.installation {
+                InstallationState::Ready(installation) => v_flex()
+                    .w_full()
+                    .gap(px(12.))
+                    .child(status_row(
+                        Icon::new(IconName::Check).size(IconSize::Small).color(Color::Success).into_any_element(),
+                        format!("pi {} is ready", installation.version),
+                        sessions::display_path(&installation.executable),
+                        cx,
+                    ))
+                    .child(div().w_full().flex().child(AnyView::from(self.providers.clone())))
+                    .into_any_element(),
+                InstallationState::Checking => status_row(
+                    Spinner::new().size(IconSize::Small).into_any_element(),
+                    "Looking for pi…".to_string(),
+                    "Checking PATH and the usual install folders.".to_string(),
+                    cx,
+                ),
+                InstallationState::Failed(error) => div().flex().child(self.render_pi_setup(error, cx)).into_any_element(),
+            },
+            OnboardingStep::Projects => self.render_past_projects(cx),
         };
 
         let connected = self.providers.read(cx).has_connection();
-        let next_label = match step {
-            OnboardingStep::Account if !connected => "Skip for now",
-            OnboardingStep::Gateways => "Start baking",
-            _ => "Continue",
+        let picked = self.home.picked_projects.len();
+        let next_label: SharedString = match step {
+            OnboardingStep::Connect if !pi_ready || !connected => "Skip for now".into(),
+            OnboardingStep::Projects if picked == 1 => "Add 1 project and start".into(),
+            OnboardingStep::Projects if picked > 1 => format!("Add {picked} projects and start").into(),
+            OnboardingStep::Projects => "Start baking".into(),
+            _ => "Continue".into(),
         };
         let next = step.next();
         let footer = h_flex()
@@ -978,7 +1034,7 @@ impl HubView {
                 }
             })));
 
-        let account = step == OnboardingStep::Account;
+
         let content = v_flex()
             .flex_1()
             .min_w(px(0.))
@@ -992,7 +1048,10 @@ impl HubView {
                     .child(
                         Button::new("onboarding-skip", "Skip setup")
                             .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.home.picked_projects.clear();
+                                this.finish_onboarding(cx)
+                            })),
                     ),
             )
             .child(
@@ -1000,23 +1059,178 @@ impl HubView {
                     .id("onboarding-content")
                     .flex_1()
                     .min_h(px(0.))
-                    .when(!account, |this| this.overflow_y_scroll())
-                    .px(px(48.))
-                    .pt(px(8.))
-                    .gap(px(24.))
+                    .relative()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.home.onboarding_scroll)
+                    .children(crate::ui::scrollbar(&self.home.onboarding_scroll, cx))
+                    // Padding lives on the inner column: on the scroll area
+                    // itself it would add up after the scrollbar every frame.
                     .child(
                         v_flex()
-                            .gap(px(6.))
-                            .max_w(px(760.))
-                            .child(title_text(heading))
-                            .child(Label::new(subheading).color(Color::Muted)),
-                    )
-                    .child(div().w_full().max_w(px(960.)).flex_1().min_h(px(0.)).flex().flex_col().child(body)),
+                            .w_full()
+                            .px(px(48.))
+                            .pt(px(8.))
+                            .pb(px(24.))
+                            .gap(px(24.))
+                            .child(
+                                v_flex()
+                                    .gap(px(6.))
+                                    .max_w(px(760.))
+                                    .child(title_text(heading))
+                                    .child(Label::new(subheading).color(Color::Muted)),
+                            )
+                            .child(div().w_full().max_w(px(960.)).flex().flex_col().child(body)),
+                    ),
             )
             .child(footer);
 
         h_flex().size_full().child(brand).child(content).into_any_element()
     }
+}
+
+impl HubView {
+    /// The last onboarding step: folders from pi's history, tick to keep.
+    fn render_past_projects(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let open_folder = h_flex().child(
+            Button::new("onboarding-open-folder", "Open another folder…")
+                .style(ButtonStyle::Subtle)
+                .icon(IconName::FolderPlus)
+                .on_click(cx.listener(|this, _, window, cx| this.prompt_add_workspace(&AddWorkspace, window, cx))),
+        );
+        let Some(projects) = &self.home.past_projects else {
+            return status_row(
+                Spinner::new().size(IconSize::Small).into_any_element(),
+                "Looking through pi's history…".to_string(),
+                "Only folders that still exist are listed.".to_string(),
+                cx,
+            );
+        };
+        if projects.is_empty() {
+            return v_flex()
+                .gap(px(12.))
+                .child(Label::new("No past projects yet. Open a folder now, or just start chatting.").color(Color::Muted))
+                .child(open_folder)
+                .into_any_element();
+        }
+        let all = projects.iter().all(|project| self.home.picked_projects.contains(&project.path));
+        let list = v_flex()
+            .w_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.elevated_surface_background)
+            .overflow_hidden()
+            .children(projects.iter().enumerate().map(|(index, project)| {
+                let picked = self.home.picked_projects.contains(&project.path);
+                let path = project.path.clone();
+                let name = project
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| project.path.display().to_string());
+                let detail = format!(
+                    "{} · {} {} · {}",
+                    sessions::display_path(&project.path),
+                    project.sessions,
+                    if project.sessions == 1 { "session" } else { "sessions" },
+                    sessions::relative_age(project.modified),
+                );
+                h_flex()
+                    .id(("past-project", index))
+                    .w_full()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .gap(px(12.))
+                    .cursor_pointer()
+                    .when(index > 0, |this| this.border_t_1().border_color(colors.border_variant))
+                    .hover(|style| style.bg(colors.ghost_element_hover))
+                    .child(checkbox(picked, &colors))
+                    .child(Icon::new(IconName::Folder).size(IconSize::Small).color(Color::Muted))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().w_full().child(Label::new(name).weight(FontWeight::MEDIUM).truncate()))
+                            .child(div().w_full().child(Label::new(detail).size(LabelSize::Small).color(Color::Muted).truncate())),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.home.picked_projects.remove(&path) {
+                            this.home.picked_projects.insert(path.clone());
+                        }
+                        cx.notify();
+                    }))
+            }));
+        let all_paths: Vec<PathBuf> = projects.iter().map(|project| project.path.clone()).collect();
+        v_flex()
+            .gap(px(12.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .child(
+                        Label::new(format!("{} found", projects.len()))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("onboarding-pick-all", if all { "Select none" } else { "Select all" })
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if all {
+                                    this.home.picked_projects.clear();
+                                } else {
+                                    this.home.picked_projects.extend(all_paths.iter().cloned());
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(list)
+            .child(open_folder)
+            .into_any_element()
+    }
+}
+
+/// A one-line status: an icon, what is true and a quieter detail.
+fn status_row(icon: AnyElement, title: String, detail: String, cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    h_flex()
+        .w_full()
+        .gap(px(12.))
+        .px(px(16.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(colors.border_variant)
+        .bg(colors.elevated_surface_background)
+        .child(div().size(px(20.)).flex().items_center().justify_center().child(icon))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .child(Label::new(title).weight(FontWeight::MEDIUM))
+                .child(div().w_full().child(Label::new(detail).size(LabelSize::Small).color(Color::Muted).truncate())),
+        )
+        .into_any_element()
+}
+
+fn checkbox(checked: bool, colors: &crate::ui::ThemeColors) -> impl IntoElement {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .map(|this| {
+            if checked {
+                this.bg(colors.text_accent)
+                    .child(svg().path(IconName::Check.path()).size(px(12.)).text_color(colors.editor_background))
+            } else {
+                this.border_1().border_color(colors.border)
+            }
+        })
 }
 
 /// `text` cut to `max` characters with an ellipsis; gpui's truncate needs a
@@ -1069,7 +1283,8 @@ fn title_text(text: &str) -> impl IntoElement {
 }
 
 /// A pill button in the text color: the one action that moves you on.
-pub(super) fn primary_button(id: &'static str, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
+pub(super) fn primary_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
     let colors = &cx.theme().colors;
     h_flex()
         .id(id)

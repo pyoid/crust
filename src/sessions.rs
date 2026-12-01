@@ -70,19 +70,10 @@ pub fn list_sessions(workspace: &Path, limit: usize) -> Vec<SessionSummary> {
 /// normally grouped in a per-workspace subdirectory; a custom directory may be
 /// flat, so both locations are scanned and filtered by the header `cwd`.
 pub fn session_directories(workspace: &Path) -> Vec<PathBuf> {
-    let agent_directory = std::env::var_os("PI_CODING_AGENT_DIR")
-        .map(PathBuf::from)
-        .or_else(|| home_directory().map(|home| home.join(".pi/agent")));
-
     let base = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
         .map(PathBuf::from)
         .or_else(|| setting_session_dir(&workspace.join(".pi/settings.json")))
-        .or_else(|| {
-            agent_directory
-                .as_ref()
-                .and_then(|directory| setting_session_dir(&directory.join("settings.json")))
-        })
-        .or_else(|| agent_directory.map(|directory| directory.join("sessions")));
+        .or_else(sessions_root);
 
     let Some(base) = base else {
         return Vec::new();
@@ -93,6 +84,72 @@ pub fn session_directories(workspace: &Path) -> Vec<PathBuf> {
         base
     };
     vec![base.join(encode_workspace(workspace)), base]
+}
+
+/// pi's session folder when no project overrides it.
+fn sessions_root() -> Option<PathBuf> {
+    let agent_directory = std::env::var_os("PI_CODING_AGENT_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home_directory().map(|home| home.join(".pi/agent")))?;
+    std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+        .map(PathBuf::from)
+        .or_else(|| setting_session_dir(&agent_directory.join("settings.json")))
+        .or_else(|| Some(agent_directory.join("sessions")))
+}
+
+/// A folder pi has worked in, found from its session history.
+#[derive(Clone, Debug)]
+pub struct PastProject {
+    pub path: PathBuf,
+    pub sessions: usize,
+    pub modified: SystemTime,
+}
+
+/// Folders that still exist and have pi sessions, most recent first.
+/// pi groups sessions by folder, so one header per group names it.
+pub fn past_projects(limit: usize) -> Vec<PastProject> {
+    let Some(root) = sessions_root() else {
+        return Vec::new();
+    };
+    let Ok(groups) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut projects: Vec<PastProject> = Vec::new();
+    for group in groups.flatten().filter(|entry| entry.path().is_dir()) {
+        let Ok(files) = fs::read_dir(group.path()) else {
+            continue;
+        };
+        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        let mut sessions = 0;
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|extension| extension != "jsonl") {
+                continue;
+            }
+            sessions += 1;
+            let modified = file.metadata().and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+            if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+                newest = Some((modified, path));
+            }
+        }
+        let Some((modified, file)) = newest else {
+            continue;
+        };
+        let Some(cwd) = File::open(&file).ok().and_then(|file| {
+            let mut line = Vec::new();
+            BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+            let header: Value = serde_json::from_slice(trim_line(&line)).ok()?;
+            Some(PathBuf::from(header["cwd"].as_str()?))
+        }) else {
+            continue;
+        };
+        if cwd.is_dir() && !projects.iter().any(|project| project.path == cwd) {
+            projects.push(PastProject { path: cwd, sessions, modified });
+        }
+    }
+    projects.sort_by(|left, right| right.modified.cmp(&left.modified));
+    projects.truncate(limit);
+    projects
 }
 
 fn setting_session_dir(settings_path: &Path) -> Option<PathBuf> {

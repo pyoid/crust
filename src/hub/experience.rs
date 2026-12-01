@@ -193,35 +193,4 @@ impl HubView {
             }))
             .into_any_element()
     }
-
-    /// The optional last onboarding step: what each gateway needs.
-    pub(super) fn render_gateway_cards(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let platforms = [
-            (IconName::LogoTelegram, "Telegram", "Make a bot with @BotFather and paste its token."),
-            (IconName::LogoDiscord, "Discord", "Create a bot in the developer portal, turn on Message Content, paste its token."),
-            (IconName::LogoSlack, "Slack", "Create an app with Socket Mode, then paste its app and bot tokens."),
-        ];
-        // A plain flex row stretches the cards to one height.
-        div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .gap(px(12.))
-            .children(platforms.into_iter().map(|(icon, name, how)| {
-                v_flex()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .p(px(16.))
-                    .gap(px(10.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .bg(colors.elevated_surface_background)
-                    .child(Icon::new(icon).size(IconSize::Large))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(name))
-                    .child(Label::new(how).size(LabelSize::Small).color(Color::Muted))
-            }))
-            .into_any_element()
-    }
 }

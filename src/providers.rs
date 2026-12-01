@@ -1758,19 +1758,23 @@ impl Render for ProvidersView {
             .id("providers-page")
             .track_focus(&self.focus_handle)
             .relative()
-            .flex_1()
-            .min_h(px(0.))
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(crate::ui::scrollbar(&self.scroll, cx))
+            .w_full()
+            // Embedded in onboarding, the step scrolls as one page and this
+            // sizes to its content (a full height there would never end).
+            .when(!self.embedded, |this| {
+                this.flex_1()
+                    .min_h(px(0.))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(crate::ui::scrollbar(&self.scroll, cx))
+            })
             .bg(colors.editor_background)
             .child(
                 v_flex()
-                    .mx_auto()
+                    // Embedded in onboarding it lines up with the step's heading.
+                    .when(!self.embedded, |this| this.mx_auto().px(px(24.)).max_w(px(720.)))
                     .w_full()
-                    .max_w(px(if self.embedded { 640. } else { 720. }))
-                    .px(px(24.))
                     .py(px(if self.embedded { 0. } else { 32. }))
                     .pb(px(32.))
                     .when(!self.embedded, |this| this.child(self.render_header(cx)))
@@ -1791,9 +1795,8 @@ impl Render for ProvidersView {
         // The sign-in panel sits over the page, outside its scroll area.
         div()
             .relative()
-            .flex_1()
-            .min_h(px(0.))
-            .size_full()
+            .w_full()
+            .when(!self.embedded, |this| this.flex_1().min_h(px(0.)).size_full())
             .child(page)
             .children(overlay)
     }

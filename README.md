@@ -113,7 +113,7 @@ One box for sessions, workspaces, actions, settings, permission modes and themes
 1. Install [pi](https://github.com/earendil-works/pi) (it needs [Node.js](https://nodejs.org)): `npm install -g @earendil-works/pi-coding-agent`
 2. Download `crust-*-windows-x86_64.zip` from [Releases](https://github.com/pyoid/crust/releases/latest), unzip it anywhere and run `crust.exe`.
 
-Onboarding walks you through the look, your pi experience, an account and (optionally) gateways. Everything can be skipped.
+Onboarding walks you through the look, connecting pi (it checks pi is installed, then you sign in), your pi experience, and bringing in the projects pi already knows from its session history. Everything can be skipped.
 
 <img src="docs/screenshots/welcome.png" alt="The Crust welcome screen with the pie logo and three theme choices" width="900">
 
