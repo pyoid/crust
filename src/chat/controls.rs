@@ -21,6 +21,13 @@ const MODES: [(&str, &str, &str, IconName); 5] = [
     ("full", "Full access", "Everything runs without asking, like plain pi", IconName::Zap),
 ];
 
+/// (setting value, label, what it adds, icon).
+const EXPERIENCES: [(&str, &str, &str, IconName); 3] = [
+    ("classic", "Classic", "pi as it ships: the smallest prompt, nothing added", IconName::Terminal),
+    ("everyday", "Everyday", "Plan mode with a plan card, /goal and a live task list", IconName::ListChecks),
+    ("agentic", "Agentic", "Everyday plus subagents that work in parallel", IconName::Users),
+];
+
 /// Plan mode comes with the everyday and agentic experiences.
 fn available_modes(cx: &gpui::App) -> Vec<&'static (&'static str, &'static str, &'static str, IconName)> {
     let classic = Settings::get(cx).pi_experience == "classic";
@@ -120,6 +127,8 @@ impl ChatView {
         let colors = cx.theme().colors.clone();
         let current = Settings::get(cx).permission_mode.clone();
         let (_, label, _, icon) = MODES.iter().find(|(value, ..)| *value == current).unwrap_or(&MODES[4]);
+        // Next to the Build | Plan switch the chip keeps to its icon, for room.
+        let compact = Settings::get(cx).pi_experience != "classic";
         let chip = h_flex()
             .id("permission-chip")
             .h(px(32.))
@@ -134,13 +143,13 @@ impl ChatView {
                 this.permission_menu = !this.permission_menu;
                 cx.notify();
             }))
-            .tooltip(Tooltip::with_keys("Permissions", "Shift+Tab"))
+            .tooltip(Tooltip::with_keys(if compact { format!("Permissions: {label}") } else { "Permissions".to_string() }, "Shift+Tab"))
             .child(Icon::new(*icon).size(IconSize::Small).color(if current == "full" {
                 Color::Muted
             } else {
                 Color::Accent
             }))
-            .child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label));
+            .when(!compact, |this| this.child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label)));
 
         let menu = self.permission_menu.then(|| {
             let mut list = v_flex()
@@ -215,6 +224,152 @@ impl ChatView {
                         deferred(
                             anchored()
                                 .anchor(Corner::BottomRight)
+                                .snap_to_window_with_margin(px(8.))
+                                .child(div().pb(px(6.)).child(menu)),
+                        )
+                        .with_priority(1),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Build | Plan, a segmented switch for plan mode (Everyday and Agentic).
+    pub(super) fn render_mode_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let settings = Settings::get(cx);
+        if settings.pi_experience == "classic" {
+            return None;
+        }
+        let plan = settings.permission_mode == "plan";
+        let colors = cx.theme().colors.clone();
+        let segment = |id: &'static str, label: &'static str, icon: IconName, on: bool, tooltip: &'static str, cx: &mut Context<Self>| {
+            let selected = on == plan;
+            h_flex()
+                .id(id)
+                .h(px(26.))
+                .px(px(8.))
+                .gap(px(4.))
+                .rounded_full()
+                .cursor_pointer()
+                .when(selected, |this| this.bg(colors.elevated_surface_background).shadow_sm())
+                .when(!selected, |this| this.hover(|style| style.bg(colors.element_hover)))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| this.set_plan_mode(on, cx)))
+                .tooltip(Tooltip::with_keys(tooltip, "Shift+Tab"))
+                .child(Icon::new(icon).size(IconSize::XSmall).color(if selected && on {
+                    Color::Accent
+                } else if selected {
+                    Color::Default
+                } else {
+                    Color::Muted
+                }))
+                .child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Default } else { Color::Muted }))
+        };
+        Some(
+            h_flex()
+                .p(px(3.))
+                .gap(px(2.))
+                .rounded_full()
+                .bg(colors.text.opacity(0.06))
+                .child(segment("mode-build", "Build", IconName::Tool, false, "Build: pi makes the changes", cx))
+                .child(segment("mode-plan", "Plan", IconName::Map, true, "Plan: pi reads and plans, and changes nothing", cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The pi experience as a small chip; its menu switches it for the next message.
+    pub(super) fn render_experience_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let current = Settings::get(cx).pi_experience.clone();
+        let (_, label, _, icon) = EXPERIENCES.iter().find(|(value, ..)| *value == current).unwrap_or(&EXPERIENCES[0]);
+        let chip = h_flex()
+            .id("experience-chip")
+            .h(px(32.))
+            .px(px(10.))
+            .gap(px(6.))
+            .rounded_full()
+            .cursor_pointer()
+            .when(self.experience_menu, |this| this.bg(colors.element_active))
+            .hover(|style| style.bg(colors.element_hover))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.experience_menu = !this.experience_menu;
+                cx.notify();
+            }))
+            .tooltip(Tooltip::text("Pi experience"))
+            .child(Icon::new(*icon).size(IconSize::XSmall).color(Color::Muted))
+            .child(div().text_size(px(13.)).text_color(colors.text_muted).child(*label));
+
+        let menu = self.experience_menu.then(|| {
+            let mut list = v_flex()
+                .id("experience-menu")
+                .w(px(360.))
+                .p(px(6.))
+                .rounded(px(12.))
+                .bg(crate::ui::overlay_background(&colors))
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.experience_menu = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(4.))
+                        .pb(px(6.))
+                        .child(Label::new("Pi experience, from your next message").size(LabelSize::Small).color(Color::Muted)),
+                );
+            for (value, label, detail, icon) in &EXPERIENCES {
+                let selected = *value == current;
+                let value = *value;
+                list = list.child(
+                    h_flex()
+                        .id(value)
+                        .items_start()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(10.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .when(selected, |this| this.bg(colors.element_active))
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.experience_menu = false;
+                            // Plan mode does not exist in classic pi.
+                            if value == "classic" {
+                                this.set_plan_mode(false, cx);
+                            }
+                            settings::set(cx, "pi_experience", json!(value));
+                            cx.notify();
+                        }))
+                        .child(div().pt(px(2.)).child(Icon::new(*icon).size(IconSize::Small).color(if selected {
+                            Color::Accent
+                        } else {
+                            Color::Default
+                        })))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .gap(px(2.))
+                                .child(Label::new(*label))
+                                .child(Label::new(*detail).size(LabelSize::Small).color(Color::Muted)),
+                        )
+                        .when(selected, |this| this.child(Icon::new(IconName::Check).size(IconSize::Small))),
+                );
+            }
+            list
+        });
+
+        div()
+            .relative()
+            .child(chip)
+            .when_some(menu, |this, menu| {
+                this.child(
+                    div().absolute().top_0().left_0().child(
+                        deferred(
+                            anchored()
+                                .anchor(Corner::BottomLeft)
                                 .snap_to_window_with_margin(px(8.))
                                 .child(div().pb(px(6.)).child(menu)),
                         )

@@ -466,6 +466,8 @@ pub struct ChatView {
     layout_key: LayoutKey,
     /// The permission menu under its chip is open.
     permission_menu: bool,
+    /// The experience menu under its chip is open.
+    experience_menu: bool,
     /// The permission mode Build goes back to when plan mode ends.
     mode_before_plan: String,
     /// The agent plugin's task list and goal, pinned above the composer.
@@ -636,6 +638,7 @@ impl ChatView {
             usage_extra: None,
             layout_key: layout_key(cx),
             permission_menu: false,
+            experience_menu: false,
             mode_before_plan: "full".to_string(),
             tasks: Vec::new(),
             goal: String::new(),
@@ -3640,6 +3643,8 @@ impl ChatView {
                                     .child(self.render_attach_button(cx))
                                     .children(self.render_voice_button(cx))
                                     .children(self.render_stash_button(cx))
+                                    .children(self.render_mode_switch(cx))
+                                    .child(self.render_experience_chip(cx))
                                     .child(div().flex_1())
                                     .child(self.render_permission_chip(cx))
                                     .child(self.render_model_chip(cx))
