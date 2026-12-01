@@ -4,6 +4,7 @@ mod controls;
 mod dialog;
 mod history;
 mod log_viewer;
+mod mentions;
 mod overlays;
 mod plugin_form;
 mod plugin_prompt;
@@ -417,6 +418,13 @@ pub struct ChatView {
     /// Prompt history (↑/↓ in the composer): steps back from the newest
     /// prompt, and the draft to return to.
     history: Option<(usize, SharedString)>,
+    /// Project files for `@` mentions; `None` until first loaded.
+    mention_files: Option<Arc<Vec<String>>>,
+    mention_open: bool,
+    mention_highlight: usize,
+    mention_dismissed: Option<SharedString>,
+    mention_scroll: ScrollHandle,
+    _mention_task: Task<()>,
     compacting: bool,
     tree: Option<TreeView>,
     /// The full output of one tool call (the row's log button).
@@ -505,7 +513,13 @@ impl ChatView {
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
-            let menu_open = !this.slash_matches(cx).is_empty();
+            this.mention_highlight = 0;
+            let mention_open = this.mention_matches(cx).is_some();
+            if mention_open && !this.mention_open {
+                this.load_mention_files(cx);
+            }
+            this.mention_open = mention_open;
+            let menu_open = mention_open || !this.slash_matches(cx).is_empty();
             composer.update(cx, |composer, _| {
                 composer.set_vertical_passthrough(menu_open)
             });
@@ -572,6 +586,12 @@ impl ChatView {
             slash_dismissed: None,
             slash_scroll: ScrollHandle::new(),
             history: None,
+            mention_files: None,
+            mention_open: false,
+            mention_highlight: 0,
+            mention_dismissed: None,
+            mention_scroll: ScrollHandle::new(),
+            _mention_task: Task::ready(()),
             compacting: false,
             tree: None,
             log_viewer: None,
@@ -1003,6 +1023,13 @@ impl ChatView {
             if self.submit_to_dialog(&text, cx) {
                 return;
             }
+        }
+        if let Some(file) = self
+            .mention_matches(cx)
+            .and_then(|(_, files)| files.get(self.mention_highlight).copied())
+        {
+            self.accept_mention(file, cx);
+            return;
         }
         if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
             self.accept_slash(index, true, window, cx);
@@ -1614,6 +1641,15 @@ impl ChatView {
     }
 
     fn move_slash_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some((_, files)) = self.mention_matches(cx) {
+            if !files.is_empty() {
+                self.mention_highlight = (self.mention_highlight as isize + delta)
+                    .rem_euclid(files.len() as isize) as usize;
+                self.mention_scroll.scroll_to_item(self.mention_highlight);
+                cx.notify();
+            }
+            return;
+        }
         let count = self.slash_matches(cx).len();
         if count == 0 {
             cx.propagate();
@@ -1634,6 +1670,12 @@ impl ChatView {
     }
 
     fn slash_complete(&mut self, _: &SlashComplete, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, files)) = self.mention_matches(cx) {
+            if let Some(&file) = files.get(self.mention_highlight) {
+                self.accept_mention(file, cx);
+            }
+            return;
+        }
         match self.slash_matches(cx).get(self.slash_highlight) {
             Some(&index) => self.accept_slash(index, false, window, cx),
             None => cx.propagate(),
@@ -1641,11 +1683,14 @@ impl ChatView {
     }
 
     fn slash_dismiss(&mut self, _: &SlashDismiss, _: &mut Window, cx: &mut Context<Self>) {
-        if self.slash_matches(cx).is_empty() {
+        if self.mention_matches(cx).is_some() {
+            self.mention_dismissed = Some(self.composer.read(cx).text());
+        } else if self.slash_matches(cx).is_empty() {
             cx.propagate();
             return;
+        } else {
+            self.slash_dismissed = Some(self.composer.read(cx).text());
         }
-        self.slash_dismissed = Some(self.composer.read(cx).text());
         self.composer
             .update(cx, |composer, _| composer.set_vertical_passthrough(false));
         cx.notify();
@@ -3331,8 +3376,10 @@ impl ChatView {
         let composer_focus = self.composer.read(cx).focus_handle(cx);
         let focused = composer_focus.is_focused(window);
         let slash_matches = self.slash_matches(cx);
-        let slash_menu =
-            (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx));
+        let slash_menu = match self.mention_matches(cx) {
+            Some((_, files)) => Some(self.render_mention_menu(&files, cx)),
+            None => (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx)),
+        };
         let has_text = !self.composer.read(cx).text().trim().is_empty();
 
         // Fixed height, so the list does not jump when activity appears.

@@ -393,6 +393,20 @@ impl TextInput {
         self
     }
 
+    /// The caret's byte offset.
+    pub fn cursor(&self) -> usize {
+        self.cursor_offset()
+    }
+
+    /// Replaces `range` with `text` as one undoable edit, caret after it.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        self.record_undo(EditKind::Other);
+        self.replace(range, text);
+        self.goal_x = None;
+        self.plugin_insertion = None;
+        cx.notify();
+    }
+
     /// Chip ranges in the text, sorted, with their attachment index.
     fn chips(&self) -> Vec<(Range<usize>, usize)> {
         let mut chips: Vec<(Range<usize>, usize)> = self

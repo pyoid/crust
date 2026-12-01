@@ -51,6 +51,7 @@ impl ChatView {
     fn step_history(&mut self, back: bool, window: &Window, cx: &mut Context<Self>) {
         // Other fields pass Up and Down on too; open menus and dialog choices own them.
         if !self.composer.read(cx).focus_handle(cx).is_focused(window)
+            || self.mention_matches(cx).is_some()
             || !self.slash_matches(cx).is_empty()
             || self.dialog_takes_keys()
         {
