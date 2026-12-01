@@ -3254,41 +3254,36 @@ impl ChatView {
                     .w_full()
                     .max_w(px(CONTENT_MAX_WIDTH))
                     .child(content)
-                    .when_some(sent_at, |this, at| {
-                        // A small pill on the row's top edge, like a chat app's
-                        // hover toolbar; the full date is in its tooltip.
+                    .when(sent_at.is_some() || restorable, |this| {
+                        // A hover toolbar on the row's top edge, inside the reading
+                        // column: the time (full date in its tooltip), fork and restore.
                         this.child(
-                            div()
-                                .id(("time", index))
+                            h_flex()
                                 .absolute()
-                                .top(px(-9.))
+                                .top(px(-12.))
                                 .right(px(8.))
-                                .px(px(6.))
-                                .rounded(px(4.))
+                                .h(px(24.))
+                                .px(px(2.))
+                                .gap(px(2.))
+                                .rounded(px(6.))
                                 .border_1()
                                 .border_color(colors.border_variant)
                                 .bg(colors.editor_background)
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
-                                .tooltip(Tooltip::text(format_time(at, true)))
-                                .child(
-                                    Label::new(format_time(at, false))
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                    })
-                    .when(forkable || restorable, |this| {
-                        // In the row's left gutter, which is part of the row's
-                        // hover area, so the button stays while the pointer moves to it.
-                        this.child(
-                            v_flex()
-                                .absolute()
-                                .top(px(0.))
-                                .left(px(-(ROW_GUTTER - 2.)))
-                                .gap(px(2.))
-                                .opacity(0.)
-                                .group_hover(ROW_GROUP, |style| style.opacity(1.))
+                                .when_some(sent_at, |this, at| {
+                                    this.child(
+                                        div()
+                                            .id(("time", index))
+                                            .px(px(4.))
+                                            .tooltip(Tooltip::text(format_time(at, true)))
+                                            .child(
+                                                Label::new(format_time(at, false))
+                                                    .size(LabelSize::XSmall)
+                                                    .color(Color::Muted),
+                                            ),
+                                    )
+                                })
                                 .when(forkable, |this| {
                                     this.child(
                                         IconButton::new(("fork", index), IconName::Fork)
