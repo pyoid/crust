@@ -157,6 +157,10 @@ pub struct DiffPanel {
     git_running: Option<GitAction>,
     git_result: Option<(String, Color)>,
     _git_task: Task<()>,
+    /// The checkpoint taken before the active session's latest prompt.
+    last_turn: Option<String>,
+    /// Show only what changed since `last_turn`.
+    since_last_turn: bool,
 }
 
 impl DiffPanel {
@@ -174,7 +178,37 @@ impl DiffPanel {
             git_running: None,
             git_result: None,
             _git_task: Task::ready(()),
+            last_turn: None,
+            since_last_turn: false,
         }
+    }
+
+    /// Follows the active session's latest checkpoint.
+    pub fn set_last_turn(&mut self, last_turn: Option<String>, cx: &mut Context<Self>) {
+        if self.last_turn == last_turn {
+            return;
+        }
+        self.last_turn = last_turn;
+        if self.since_last_turn {
+            self.since_last_turn = self.last_turn.is_some();
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_last_turn(&mut self, since_last_turn: bool, cx: &mut Context<Self>) {
+        if self.since_last_turn != since_last_turn {
+            self.since_last_turn = since_last_turn;
+            self.expanded.clear();
+            self.reload(cx);
+        }
+    }
+
+    /// Refreshes now, dropping a refresh in flight that read the old mode.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self._task = Task::ready(());
+        self.refreshing = false;
+        self.refresh(cx);
     }
 
     /// The branch of the project, once loaded.
@@ -368,7 +402,8 @@ impl DiffPanel {
             return;
         }
         self.refreshing = true;
-        let load = cx.background_spawn(async move { load_changes(&workspace) });
+        let since = self.last_turn.clone().filter(|_| self.since_last_turn);
+        let load = cx.background_spawn(async move { load_changes(&workspace, since.as_deref()) });
         self._task = cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |this, cx| {
@@ -646,9 +681,14 @@ impl Render for DiffPanel {
                 self.render_message("This project is not a git repository.".into())
             }
             State::Failed(error) => self.render_message(format!("git diff failed: {error}")),
-            State::Loaded(changes) if changes.files.is_empty() => {
-                self.render_message("No changes against HEAD.".into())
-            }
+            State::Loaded(changes) if changes.files.is_empty() => self.render_message(
+                if self.since_last_turn {
+                    "No changes since your last message."
+                } else {
+                    "No changes against HEAD."
+                }
+                .into(),
+            ),
             State::Loaded(changes) => {
                 let root = changes.root.clone();
                 let files: Vec<AnyElement> = changes
@@ -682,15 +722,50 @@ impl Render for DiffPanel {
                 .border_color(colors.border_variant)
                 .child(
                     div().flex_1().min_w(px(0.)).child(
-                        Label::new(
-                            self.summary()
-                                .unwrap_or_else(|| "Working tree against HEAD".to_string()),
-                        )
+                        Label::new(self.summary().unwrap_or_else(|| {
+                            if self.since_last_turn { "Since your last message" } else { "Working tree against HEAD" }
+                                .to_string()
+                        }))
                         .size(LabelSize::XSmall)
                         .color(Color::Muted)
                         .truncate(),
                     ),
                 )
+                .when(self.last_turn.is_some(), |this| {
+                    // A segmented switch: the recessed track, the current side raised.
+                    let segment = |id: &'static str, label: &'static str, selected: bool, tooltip: &'static str| {
+                        div()
+                            .id(id)
+                            .px(px(8.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .tooltip(Tooltip::text(tooltip))
+                            .when(selected, |this| this.bg(colors.elevated_surface_background).shadow_sm())
+                            .when(!selected, |this| this.hover(|style| style.bg(colors.element_hover)))
+                            .child(
+                                Label::new(label)
+                                    .size(LabelSize::XSmall)
+                                    .color(if selected { Color::Default } else { Color::Muted }),
+                            )
+                    };
+                    this.child(
+                        h_flex()
+                            .flex_none()
+                            .p(px(2.))
+                            .gap(px(2.))
+                            .rounded(px(6.))
+                            .bg(colors.text.opacity(0.06))
+                            .child(
+                                segment("diff-all", "All", !self.since_last_turn, "Everything against HEAD")
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_last_turn(false, cx))),
+                            )
+                            .child(
+                                segment("diff-last-turn", "Last turn", self.since_last_turn, "What changed since your last message")
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_last_turn(true, cx))),
+                            ),
+                    )
+                })
                 .child(
                     IconButton::new("refresh-diff", IconName::Refresh)
                         .size(ButtonSize::Compact)
@@ -704,13 +779,21 @@ impl Render for DiffPanel {
     }
 }
 
-/// `Ok(None)` when the folder is not inside a git work tree.
-fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
+/// `Ok(None)` when the folder is not inside a git work tree. With `since`
+/// (a checkpoint), only what changed after it.
+fn load_changes(workspace: &Path, since: Option<&str>) -> Result<Option<Changes>, String> {
     let root = match git(workspace, &["rev-parse", "--show-toplevel"]) {
         Ok(output) => PathBuf::from(output.trim_end_matches(['\n', '\r'])),
         Err(GitError::Failed(_)) => return Ok(None),
         Err(GitError::Spawn(error)) => return Err(error),
     };
+    let branch = git(&root, &["status", "--porcelain=v2", "--branch", "--untracked-files=no"])
+        .map(|status| parse_branch(&status))
+        .unwrap_or_default();
+    if let Some(since) = since {
+        let files = parse_diff(&crate::checkpoint::diff_since(&root, since)?);
+        return Ok(Some(Changes { root, files, branch }));
+    }
     // A fresh repository has no HEAD yet: compare with the empty tree.
     let base = match git(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         Ok(_) => "HEAD".to_string(),
@@ -739,9 +822,6 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
         files.push(untracked_file(&root, path));
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
-    let branch = git(&root, &["status", "--porcelain=v2", "--branch", "--untracked-files=no"])
-        .map(|status| parse_branch(&status))
-        .unwrap_or_default();
     Ok(Some(Changes { root, files, branch }))
 }
 

@@ -1658,6 +1658,10 @@ impl HubView {
         match event {
             ChatEvent::Changed => {
                 self.report_session_state(&chat, cx);
+                if self.active_chat.as_ref() == Some(&chat) {
+                    let last_turn = chat.read(cx).latest_checkpoint();
+                    self.diff_panel.update(cx, |panel, cx| panel.set_last_turn(last_turn, cx));
+                }
                 cx.notify();
             }
             ChatEvent::FilesChanged => {
@@ -2445,10 +2449,15 @@ impl HubView {
             .active_chat
             .as_ref()
             .map(|chat| chat.read(cx).workspace().to_path_buf());
+        let last_turn = self
+            .active_chat
+            .as_ref()
+            .and_then(|chat| chat.read(cx).latest_checkpoint());
         let visible =
             self.docks.is_visible(PanelKind::Diff) || self.docks.is_visible(PanelKind::Overview);
         self.diff_panel.update(cx, |panel, cx| {
             panel.set_workspace(workspace, cx);
+            panel.set_last_turn(last_turn, cx);
             if visible {
                 panel.refresh(cx);
             }
