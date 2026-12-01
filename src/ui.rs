@@ -25,16 +25,30 @@ pub use theme::{ActiveTheme, Color, SyntaxColors, Theme, ThemeColors};
 
 use gpui::{Div, div, prelude::*};
 
-/// One line ending in "…" when it does not fit. Use instead of gpui's `truncate()`:
-/// that one keeps its first, unbounded measurement and clips mid-letter, while a
-/// one-line clamp measures again at the final width.
-pub trait OneLine: Styled + Sized {
-    fn one_line(self) -> Self {
-        self.whitespace_normal().line_clamp(1).text_ellipsis()
-    }
+/// Text on one line ending in "…" when it does not fit; the parent must
+/// allow shrinking (`min_w(px(0.))`). Use instead of gpui's `truncate()`, which
+/// keeps its first, unbounded measurement and clips mid-letter. A one-line
+/// clamp truncates at the final width but then reports that width as its
+/// content size, so a hidden copy sizes the element and the clamp draws over it.
+pub fn truncated(text: impl Into<gpui::SharedString>) -> Div {
+    let text = text.into();
+    div()
+        .relative()
+        .min_w(gpui::px(0.))
+        .overflow_hidden()
+        .child(div().whitespace_nowrap().text_color(gpui::transparent_black()).child(text.clone()))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .whitespace_normal()
+                .line_clamp(1)
+                .text_ellipsis()
+                .child(text),
+        )
 }
-
-impl<T: Styled> OneLine for T {}
 
 /// Horizontal stack with centered items, like Zed's `h_flex`.
 pub fn h_flex() -> Div {
@@ -49,7 +63,7 @@ pub fn v_flex() -> Div {
 pub mod prelude {
     pub use super::{
         ActiveTheme as _, Button, ButtonSize, ButtonStyle, Color, Icon, IconButton, IconName,
-        IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, OneLine as _, Spinner, TintColor,
+        IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, Spinner, TintColor,
         Tooltip, h_flex, v_flex,
     };
     pub use gpui::prelude::*;

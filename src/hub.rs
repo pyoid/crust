@@ -3678,8 +3678,7 @@ impl HubView {
                                 )
                                 .text_size(px(12.5))
                                 .text_color(colors.text)
-                                .one_line()
-                                .child(command),
+                                .child(crate::ui::truncated(command)),
                         )
                         .child(Button::new(id, "Copy").style(ButtonStyle::Filled).on_click(
                             move |_, _, cx| {
@@ -5032,11 +5031,7 @@ impl HubView {
             .filter(|_| in_chat)
             .and_then(|_| self.diff_panel.read(cx).branch()?.name.clone());
         let search_width = (window.viewport_size().width * 0.32).clamp(px(220.), px(420.));
-        // Leave the centred search and the branch their space: about 8 px per
-        // character, so the title ends on an ellipsis instead of being clipped.
-        let branch_room = branch_name.as_ref().map_or(0., |name| 36. + 7. * name.chars().count().min(24) as f32);
-        let title_room = (f32::from(window.viewport_size().width - search_width) / 2. - 80. - branch_room).max(80.);
-        let breadcrumb = Label::new(home::shorten(&title, (title_room / 8.) as usize))
+        let breadcrumb = Label::new(title)
             .weight(FontWeight::SEMIBOLD)
             .color(text_color)
             .truncate()

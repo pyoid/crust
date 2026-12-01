@@ -3632,10 +3632,9 @@ impl ChatView {
                     .min_w(px(56.))
                     .text_size(px(13.))
                     .text_color(if self.model.is_some() { colors.text } else { colors.text_muted })
-                    .one_line()
-                    .child(self.model.as_ref().map_or("Choose model".to_string(), |model| {
+                    .child(crate::ui::truncated(self.model.as_ref().map_or("Choose model".to_string(), |model| {
                         crate::providers::strip_context(&model.name)
-                    })),
+                    }))),
             )
             .children(self.thinking_level.as_ref().filter(|_| self.model.is_some()).map(|level| {
                 div()
