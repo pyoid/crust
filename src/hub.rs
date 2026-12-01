@@ -4889,7 +4889,7 @@ impl HubView {
     /// Title bar button for a dock, hidden while the dock holds no panels.
     fn render_dock_toggle(&self, side: DockSide, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dock = self.docks.dock(side);
-        if dock.panels.is_empty() {
+        if dock.panels.is_empty() || (matches!(side, DockSide::Right) && self.active_chat.is_none()) {
             return None;
         }
         let (id, icon, title, keys) = match side {
@@ -5140,7 +5140,10 @@ impl Render for HubView {
                             .children(notice)
                             .child(main),
                     )
-                    .children(self.render_dock(DockSide::Right, corners, cx)),
+                    // The panels follow a chat; home and new sessions get the full width.
+                    .when(self.active_chat.is_some(), |this| {
+                        this.children(self.render_dock(DockSide::Right, corners, cx))
+                    }),
             ))
             .children(self.render_home_menu(cx))
             .children(self.render_update_dialog(window, cx))
