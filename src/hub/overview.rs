@@ -70,8 +70,6 @@ impl HubView {
                         .find(|entry| entry.path == path)
                         .map(|entry| entry.name.to_string())
                         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-                    let reveal = path.clone();
-                    let edit = path.clone();
                     let diff = self.diff_panel.read(cx);
                     let branch = diff.branch().is_some().then(|| diff.branch_picker());
                     (
@@ -94,24 +92,7 @@ impl HubView {
                                     h_flex()
                                         .flex_wrap()
                                         .gap(px(8.))
-                                        .child(
-                                            Button::new("overview-reveal", "Explorer")
-                                                .icon(IconName::FolderOpen)
-                                                .tooltip(Tooltip::text("Show the folder in Explorer"))
-                                                .on_click(move |_, _, _| crate::platform::reveal_in_file_manager(&reveal)),
-                                        )
-                                        .child(
-                                            Button::new("overview-editor", "Editor")
-                                                .icon(IconName::File)
-                                                .tooltip(Tooltip::text("Open the folder in your editor"))
-                                                .on_click(move |_, _, _| crate::platform::open_in_editor(&edit)),
-                                        )
-                                        .child(
-                                            Button::new("overview-terminal", "Terminal")
-                                                .icon(IconName::Terminal)
-                                                .tooltip(Tooltip::with_optional_keys("Open the terminal in this folder", Some("⌘J".into())))
-                                                .on_click(cx.listener(|this, _, window, cx| this.open_terminal_drawer(window, cx))),
-                                        ),
+                                        .child(self.render_open_in_button(cx)),
                                 )
                                 .into_any_element(),
                         ),

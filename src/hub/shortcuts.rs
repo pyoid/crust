@@ -12,6 +12,7 @@ pub(super) const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("General", "⌘,", "Settings"),
     ("General", "⌘/", "Keyboard shortcuts"),
     ("General", "⌘O", "Add a workspace folder"),
+    ("General", "⌘E", "Open the project in your editor"),
     ("General", "⌘⇧F", "Search messages in every session"),
     ("General", "⌘⇧R", "Reload open sessions"),
     ("Sessions", "⌘N / ⌘⇧O", "New session"),

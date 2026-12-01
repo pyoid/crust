@@ -64,13 +64,15 @@ actions!(
         AddTerminalSelection,
         PreviousTab,
         NextTab,
-        ShowShortcuts
+        ShowShortcuts,
+        OpenInFavourite
     ]
 );
 
 mod drawer;
 mod experience;
 mod home;
+mod open_in;
 mod overview;
 mod palette;
 mod search;
@@ -116,6 +118,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(&crate::keys::binding("cmd-shift-["), PreviousTab, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-shift-]"), NextTab, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-/"), ShowShortcuts, Some(KEY_CONTEXT)),
+        // Ctrl+O already adds a workspace; E for editor.
+        KeyBinding::new(&crate::keys::binding("cmd-e"), OpenInFavourite, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-e"),
@@ -414,6 +418,8 @@ pub struct HubView {
     shortcuts_open: bool,
     shortcuts_scroll: gpui::ScrollHandle,
     shortcuts_focus: FocusHandle,
+    /// The Overview's "Open in" menu, where it opens.
+    open_in_menu: Option<Point<Pixels>>,
     /// The search page replaces the main area.
     search_open: bool,
     /// A session opened from search: scroll to this line once it is shown.
@@ -612,6 +618,7 @@ impl HubView {
             shortcuts_open: false,
             shortcuts_scroll: gpui::ScrollHandle::new(),
             shortcuts_focus: cx.focus_handle(),
+            open_in_menu: None,
             overview_folded: Default::default(),
             overview_customize: false,
             overview_scroll: gpui::ScrollHandle::new(),
@@ -5285,6 +5292,7 @@ impl Render for HubView {
             .on_action(cx.listener(Self::open_session_search))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .capture_key_down(cx.listener(Self::on_session_menu_key))
+            .on_action(cx.listener(Self::open_in_favourite))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.toggle_shortcuts(window, cx)))
@@ -5396,6 +5404,7 @@ impl Render for HubView {
             .children(self.render_update_dialog(window, cx))
             .children(self.render_palette(window, cx))
             .children(self.render_shortcuts(window, cx))
+            .children(self.open_in_menu.map(|position| self.render_open_in_menu(position, cx)))
             .children(
                 self.session_menu
                     .as_ref()

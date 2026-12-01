@@ -65,6 +65,10 @@ const DEFAULT_FILE: &str = r#"// Crust settings.
   // Where a new chat in a git project starts: "local" (the project's own
   // checkout) or "worktree" (a new git worktree on its own branch).
   "new_chat_environment": "local",
+
+  // Where "Open in" (Ctrl+E) opens a project: "zed", "cursor", "vscode",
+  // "windsurf", "idea", "explorer" or "terminal". Empty: the first editor found.
+  "open_in": "",
 }
 "#;
 
@@ -87,6 +91,8 @@ pub struct Settings {
     pub auto_model: String,
     /// "local" or "worktree": where a new chat in a git project starts.
     pub new_chat_environment: String,
+    /// Where "Open in" opens a project (see `hub::open_in`); empty: the first editor found.
+    pub open_in: String,
     /// Overview panel sections, in order: workspace, context, usage, tasks, changes.
     pub panel_sections: Vec<String>,
     /// "provider/model" picked most recently, for new chats from home.
@@ -110,6 +116,7 @@ impl Default for Settings {
             permission_mode: "full".into(),
             auto_model: String::new(),
             new_chat_environment: "local".into(),
+            open_in: String::new(),
             panel_sections: PANEL_SECTIONS.iter().map(|section| section.to_string()).collect(),
             last_model: String::new(),
             plugin_values: serde_json::Map::new(),
@@ -158,6 +165,7 @@ impl Settings {
             permission_mode: choice(value, "permission_mode", &["full", "auto", "edits", "ask", "plan"], defaults.permission_mode),
             auto_model: value["auto_model"].as_str().unwrap_or_default().trim().to_string(),
             new_chat_environment: choice(value, "new_chat_environment", &["local", "worktree"], defaults.new_chat_environment),
+            open_in: value["open_in"].as_str().unwrap_or_default().trim().to_string(),
             panel_sections: match value["panel_sections"].as_array() {
                 Some(list) => list
                     .iter()
@@ -685,6 +693,8 @@ mod tests {
         assert_eq!(parse(&unknown).unwrap().new_chat_environment, "local");
         let autopilot = set_top_level_value(&with_bom, "autopilot", &json!(true));
         assert!(parse(&autopilot).unwrap().autopilot);
+        let open_in = set_top_level_value(&with_bom, "open_in", &json!("cursor"));
+        assert_eq!(parse(&open_in).unwrap().open_in, "cursor");
     }
 
     #[test]
