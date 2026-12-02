@@ -174,8 +174,10 @@ impl HubView {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(8.))
+                    .border_1()
+                    .border_color(if selected { colors.text_accent } else { gpui::transparent_black() })
                     .cursor_pointer()
-                    .when(selected, |this| this.bg(colors.elevated_surface_background).shadow_sm())
+                    .when(selected, |this| this.bg(colors.text_accent.opacity(0.08)).shadow_sm())
                     .when(!selected, |this| this.hover(|style| style.bg(colors.element_hover)))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         settings::set(cx, "verbosity", json!(value));
