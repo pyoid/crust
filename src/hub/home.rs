@@ -826,7 +826,15 @@ impl HubView {
                             }
                         }))
                         .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-                        .child(div().flex_1().w_full().min_w(px(0.)).child(self.home.model_search.clone())),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .child(div().w_full().min_w(px(0.)).child(self.home.model_search.clone())),
+                        ),
                 );
                 let last_used = self.last_used_model(cx);
                 let providers = self.providers.read(cx);

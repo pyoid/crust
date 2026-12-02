@@ -1563,7 +1563,16 @@ impl ProvidersView {
                 .px(px(16.))
                 .gap(px(10.))
                 .child(Icon::new(IconName::Search).size(IconSize::Small).color(Color::Muted))
-                .child(div().flex_1().w_full().min_w(px(0.)).child(self.filter.clone())),
+                // A definite height, or the input lays out at its min-content width.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .child(div().w_full().min_w(px(0.)).child(self.filter.clone())),
+                ),
         );
         for provider in matches {
             let id = provider.id.clone();
@@ -1833,10 +1842,11 @@ fn strip_ansi(text: &str) -> String {
 fn text_field(input: &Entity<TextInput>, colors: &crate::ui::ThemeColors) -> gpui::Div {
     div()
         .h(px(32.))
-        .px(px(12.))
+        // The input pads its own text.
+        .px(px(4.))
         .flex()
         .items_center()
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(colors.border)
         .bg(colors.editor_background)
