@@ -25,8 +25,6 @@ use crate::ui::ActiveTheme as _;
 pub const KEY_CONTEXT: &str = "TextInput";
 const LINE_HEIGHT: f32 = 22.;
 const MAX_VISIBLE_LINES: f32 = 10.;
-/// A masked field wraps its dots up to this many rows, then scrolls.
-const MAX_MASKED_LINES: f32 = 3.;
 /// Shown for every character of a masked field.
 const MASK_CHAR: char = '•';
 const UNDO_LIMIT: usize = 200;
@@ -339,6 +337,8 @@ pub struct TextInput {
     scroll_handle: ScrollHandle,
     /// Bring the cursor into view on the next paint (after edits and moves).
     scroll_to_cursor: bool,
+    /// Sideways scroll of a single-line field, in pixels.
+    scroll_x: Pixels,
     /// Text range of the last plugin insertion, so streaming results (e.g.
     /// dictation) can replace their previous partial text.
     plugin_insertion: Option<Range<usize>>,
@@ -376,6 +376,7 @@ impl TextInput {
             last_edit: None,
             scroll_handle: ScrollHandle::new(),
             scroll_to_cursor: false,
+            scroll_x: px(0.),
             plugin_insertion: None,
             attachments_enabled: false,
             attachments: Vec::new(),
@@ -555,9 +556,10 @@ impl TextInput {
         self.masked
     }
 
-    /// Multi-line fields wrap; so do masked ones, so a long key stays visible as dots.
+    /// Multi-line fields wrap. Single-line ones, masked included, stay one row:
+    /// the controls around them are one row tall.
     fn wraps(&self) -> bool {
-        !self.single_line || self.masked
+        !self.single_line
     }
 
     pub fn set_vertical_passthrough(&mut self, passthrough: bool) {
@@ -1351,6 +1353,8 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
+    /// How far a single-line field's text is scrolled left.
+    shift: Pixels,
 }
 
 impl TextElement {
@@ -1513,12 +1517,32 @@ impl Element for TextElement {
                 cursor: None,
                 selections: Vec::new(),
                 chips: Vec::new(),
+                shift: px(0.),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
         if input.masked && !input.content.is_empty() {
             layout = layout.with_mask(input.content.clone());
         }
+        // A single line longer than the field scrolls sideways to keep the cursor in view.
+        let shift = if input.wraps() {
+            px(0.)
+        } else {
+            let width = bounds.size.width;
+            let line_width = layout.lines.first().map_or(px(0.), |line| line.width());
+            let cursor_x = layout.position_for_offset(input.cursor_offset()).x;
+            let mut shift = input.scroll_x;
+            if cursor_x - shift > width - px(2.) {
+                shift = cursor_x - width + px(2.);
+            }
+            if cursor_x < shift {
+                shift = cursor_x;
+            }
+            shift
+                .min((line_width + px(2.) - width).max(px(0.)))
+                .max(px(0.))
+        };
+        let bounds = Bounds::new(bounds.origin - point(shift, px(0.)), bounds.size);
         let colors = cx.theme().colors.clone();
         let input = self.input.read(cx);
 
@@ -1624,6 +1648,7 @@ impl Element for TextElement {
             cursor,
             selections,
             chips,
+            shift,
         }
     }
 
@@ -1638,6 +1663,9 @@ impl Element for TextElement {
         cx: &mut App,
     ) {
         let focus_handle = self.input.read(cx).focus_handle.clone();
+        let clip = bounds;
+        let shift = prepaint.shift;
+        let bounds = Bounds::new(bounds.origin - point(shift, px(0.)), bounds.size);
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.input.clone()),
@@ -1648,34 +1676,37 @@ impl Element for TextElement {
             .iter()
             .map(|(quad, index)| (quad.bounds, *index))
             .collect();
-        for (chip, _) in prepaint.chips.drain(..) {
-            window.paint_quad(chip);
-        }
-        for selection in prepaint.selections.drain(..) {
-            window.paint_quad(selection);
-        }
         let Some(layout) = prepaint.layout.take() else {
             return;
         };
-        for (line, top) in layout.lines.iter().zip(&layout.line_tops) {
-            let origin = bounds.origin + point(px(0.), *top);
-            if let Err(error) = line.paint(
-                origin,
-                layout.line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            ) {
-                eprintln!("crust: failed to paint input text: {error}");
+        window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+            for (chip, _) in prepaint.chips.drain(..) {
+                window.paint_quad(chip);
             }
-        }
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+            for selection in prepaint.selections.drain(..) {
+                window.paint_quad(selection);
+            }
+            for (line, top) in layout.lines.iter().zip(&layout.line_tops) {
+                let origin = bounds.origin + point(px(0.), *top);
+                if let Err(error) = line.paint(
+                    origin,
+                    layout.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                ) {
+                    eprintln!("crust: failed to paint input text: {error}");
+                }
+            }
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
         self.input.update(cx, |input, _cx| {
+            input.scroll_x = shift;
             input.last_layout = Some(layout);
             input.last_bounds = Some(bounds);
             input.scroll_to_cursor = false;
@@ -1738,9 +1769,7 @@ impl TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let max_lines = if self.single_line && self.masked {
-            MAX_MASKED_LINES
-        } else if self.single_line {
+        let max_lines = if self.single_line {
             1.
         } else {
             MAX_VISIBLE_LINES
